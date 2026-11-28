@@ -1,6 +1,5 @@
 """SQLAlchemy async ORM database models and engine setup.
-Phase 2 adds: query_intent, query_complexity, routing_mode, routing_reason to queries table.
-              consensus_score, verification_flag to evaluation_scores table.
+Includes query routing analysis metadata, consensus evaluation fields, and user feedback rating.
 """
 
 import uuid
@@ -11,6 +10,7 @@ from sqlalchemy import (
     String,
     Text,
     Float,
+    Integer,
     Boolean,
     DateTime,
     ForeignKey,
@@ -48,7 +48,7 @@ class Base(DeclarativeBase):
 
 
 class QueryRecord(Base):
-    """Stores query metadata, selected winning model, final output, and Phase 2 routing analysis."""
+    """Stores query metadata, selected winning model, final output, routing analysis, and user rating."""
     __tablename__ = "queries"
 
     id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
@@ -59,11 +59,14 @@ class QueryRecord(Base):
     best_response = Column(Text, nullable=False)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), server_default=func.now())
 
-    # Phase 2: Query analysis metadata
+    # NLP Query analysis metadata
     query_intent = Column(String(20), nullable=True)        # coding|reasoning|factual|general
     query_complexity = Column(String(10), nullable=True)    # low|medium|high
     routing_mode = Column(String(20), nullable=True)        # fast_single|multi_llm_eval
     routing_reason = Column(Text, nullable=True)            # human-readable routing decision
+
+    # User feedback rating: 1 (Helpful), -1 (Not Helpful), or None
+    user_rating = Column(Integer, nullable=True)
 
     # Relationships
     responses = relationship(
@@ -97,25 +100,22 @@ class ModelResponseRecord(Base):
 
 
 class EvaluationScoreRecord(Base):
-    """Stores evaluation metrics and scoring breakdown per model response.
-    Phase 2: relevance_score is now semantic cosine similarity; adds consensus_score, verification_flag.
-    """
+    """Stores evaluation metrics, semantic consensus score, and outlier flags per model response."""
     __tablename__ = "evaluation_scores"
 
     id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     query_id = Column(String(36), ForeignKey("queries.id", ondelete="CASCADE"), nullable=False, index=True)
     provider_name = Column(String(50), nullable=False)
     model_name = Column(String(50), nullable=False)
-    relevance_score = Column(Float, nullable=False)              # Phase 2: semantic cosine sim
+    relevance_score = Column(Float, nullable=False)
     accuracy_confidence_score = Column(Float, nullable=False)
     completeness_score = Column(Float, nullable=False)
     clarity_score = Column(Float, nullable=False)
     total_score = Column(Float, nullable=False)
     score_breakdown = Column(JSON, nullable=True)
 
-    # Phase 2: consensus
-    consensus_score = Column(Float, nullable=True)              # 0-10 cross-model agreement
-    verification_flag = Column(Text, nullable=True)             # None or flag message
+    consensus_score = Column(Float, nullable=True)
+    verification_flag = Column(Text, nullable=True)
 
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), server_default=func.now())
 
@@ -123,43 +123,36 @@ class EvaluationScoreRecord(Base):
 
 
 async def init_db() -> None:
-    """Initialize SQLite database tables and apply Phase 2 column migrations.
-
-    SQLAlchemy create_all only creates *new* tables; it won't add new columns to
-    existing tables. We handle Phase 2 column additions with safe ALTER TABLE
-    statements (each wrapped in try/except so they're idempotent on fresh DBs).
-    """
+    """Initialize SQLite database tables and apply idempotent column migrations."""
     async with engine.begin() as conn:
-        # Create all tables that don't yet exist
         await conn.run_sync(Base.metadata.create_all)
 
-        # Phase 2 migration: add columns to 'queries' table if not present
-        phase2_queries_cols = [
+        queries_migration_cols = [
             ("query_intent", "VARCHAR(20)"),
             ("query_complexity", "VARCHAR(10)"),
             ("routing_mode", "VARCHAR(20)"),
             ("routing_reason", "TEXT"),
+            ("user_rating", "INTEGER"),
         ]
-        for col_name, col_type in phase2_queries_cols:
+        for col_name, col_type in queries_migration_cols:
             try:
                 await conn.exec_driver_sql(
                     f"ALTER TABLE queries ADD COLUMN {col_name} {col_type}"
                 )
             except Exception:
-                pass  # Column already exists — safe to ignore
+                pass  # Column already exists
 
-        # Phase 2 migration: add columns to 'evaluation_scores' table if not present
-        phase2_eval_cols = [
+        eval_migration_cols = [
             ("consensus_score", "FLOAT"),
             ("verification_flag", "TEXT"),
         ]
-        for col_name, col_type in phase2_eval_cols:
+        for col_name, col_type in eval_migration_cols:
             try:
                 await conn.exec_driver_sql(
                     f"ALTER TABLE evaluation_scores ADD COLUMN {col_name} {col_type}"
                 )
             except Exception:
-                pass  # Column already exists — safe to ignore
+                pass  # Column already exists
 
 
 async def get_db_session() -> AsyncGenerator[AsyncSession, None]:

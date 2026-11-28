@@ -1,24 +1,63 @@
 # Adaptive Multi-LLM Evaluation & Intelligent Response Generation System
 
-A FastAPI backend and live visual dashboard that queries multiple free-tier LLM providers concurrently, routes prompts adaptively using NLP embeddings, grounds responses with local RAG (ChromaDB), caches results in Redis (with in-memory fallback), and evaluates outputs across heuristic and semantic consensus metrics.
+A lightweight, self-contained FastAPI backend and visual evaluation dashboard that concurrently queries three free-tier LLM providers (**Google Gemini**, **Groq**, and **OpenRouter**), routes prompts adaptively via NLP + Scikit-learn, scores candidate responses with semantic embeddings and cross-model consensus, and persists full evaluation telemetry and user feedback in SQLite — running locally with a single `uvicorn` command.
 
-## Features
-- **3 Free-Tier LLM Providers**: Google Gemini (`google-genai` with automatic 503/429 fallback), Groq, and OpenRouter (native `httpx`).
-- **Real-Time SSE Streaming**: Non-blocking 3-column live UI (`static/index.html`) with per-model timers and status updates.
-- **NLP Query Analyzer & Adaptive Routing**: Uses `all-MiniLM-L6-v2` to classify intent (`coding`, `reasoning`, `factual`, `general`) and complexity, routing simple factual queries to `fast_single` mode and complex ones to `multi_llm_eval`.
-- **Semantic & Consensus Evaluation**: Scores Relevance (cosine similarity), Accuracy/Confidence, Completeness, and Clarity, plus cross-model consensus and outlier detection.
-- **RAG Knowledge Grounding**: Upload `.txt`, `.md`, or `.pdf` files via `POST /api/v1/documents` to chunk, embed, and store in ChromaDB (`./chroma_db`).
-- **Redis Caching**: Caches evaluation results with automatic in-memory LRU fallback if Redis is unavailable.
-- **SQLite Persistence**: Async SQLAlchemy (`aiosqlite`) audit trail of queries, candidate responses, and scores.
+---
 
-## Quick Start
+## Architecture Flow Diagram
+
+```text
+User / Client Request
+        │
+        ├──────────────────────────────────────────────────────┐
+        ▼                                                      ▼
+[Visual Dashboard: GET /]                        [FastAPI Routes: app/api/routes.py]
+  • Light UI with sample prompt suggestions        • POST /api/v1/query/stream         (SSE streaming)
+  • Model Performance Leaderboard Bar              • POST /api/v1/query                (Sync evaluation)
+  • Retrain ML Router button                       • POST /api/v1/queries/{id}/feedback (👍 / 👎 rating)
+  • NLP / ML Routing Analysis Banner               • GET  /api/v1/analytics            (Leaderboard)
+  • Live 3-Column SSE Comparison Grid              • POST /api/v1/router/train         (Train ML router)
+  • Winning Answer Card + 👍/👎 Feedback           • GET  /api/v1/history              (Audit trail)
+  • Collapsible Recent Query History               • GET  /api/v1/health               (Health & ML status)
+        │
+        ▼
+[NLP Query Analyzer & Adaptive ML Router]
+  • app/services/query_analyzer.py + app/services/ml_router.py
+  • Shared `all-MiniLM-L6-v2` (sentence-transformers, CPU) singleton
+  • Intent detection (`coding | reasoning | factual | general`) & complexity scoring (`low | medium | high`)
+  • Routing:
+      - `multi_llm_eval` → Concurrent fan-out to Gemini, Groq, and OpenRouter
+      - `fast_single`    → Single provider: uses Scikit-learn `LogisticRegression` prediction when trained
+                           (>= 10 historical queries), otherwise defaults to lowest-latency provider (Groq)
+        │
+        ▼
+[Controller Layer: app/controllers/query_controller.py]
+  • Concurrent `asyncio.Queue` SSE fan-out (`query_analyzed`, `model_skipped`, `model_status`, `model_done`, `evaluation_done`)
+        │
+        ├──────────────────────────────────────────────────────┐
+        ▼                                                      ▼
+[LLM Providers: app/services/llm_service.py]     [Semantic Consensus Evaluator: evaluator_service.py]
+  • Gemini (`google-genai` w/ 503/429 fallback)    • Semantic Relevance (`all-MiniLM-L6-v2` cosine similarity)
+  • Groq (native `httpx` REST client)              • Accuracy/Confidence, Completeness, Clarity (0–10 scale)
+  • OpenRouter (native `httpx` REST client)        • Pairwise Cross-Model Consensus + OUTLIER detection
+        │                                                      │
+        └──────────────────────────┬───────────────────────────┘
+                                   ▼
+                 [Storage Layer: SQLite + Joblib]
+                   • `mvp_data.db` via SQLAlchemy async (`aiosqlite`)
+                   • `models/router_model.joblib` (trained Scikit-learn router)
+```
+
+---
+
+## Local Setup Instructions
 
 1. **Create & activate a virtual environment**
    ```bash
    python -m venv .venv
    # Windows
    .venv\Scripts\activate
-   # macOS/Linux
+   # macOS / Linux
    source .venv/bin/activate
    ```
 
@@ -30,19 +69,38 @@ A FastAPI backend and live visual dashboard that queries multiple free-tier LLM 
 3. **Configure environment variables**
    ```bash
    cp .env.example .env
-   # Add your GEMINI_API_KEY, GROQ_API_KEY, and OPENROUTER_API_KEY in .env
    ```
+   Open `.env` and add your free-tier API keys:
+   - `GEMINI_API_KEY` — Google AI Studio
+   - `GROQ_API_KEY` — Groq Console
+   - `OPENROUTER_API_KEY` — OpenRouter Keys
 
-4. **Run the server**
+4. **Start the application**
    ```bash
    uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
    ```
-   - Visual Dashboard: `http://localhost:8000/`
-   - Swagger API Docs: `http://localhost:8000/docs`
+   - **Visual Dashboard:** `http://localhost:8000/`
+   - **Interactive Swagger Docs:** `http://localhost:8000/docs`
 
-5. **Run tests**
+5. **Run automated tests**
    ```bash
-   python tests/test_pipeline.py
+   pytest tests/test_core.py -v
    ```
+   *(Optionally run `python tests/test_pipeline.py` to exercise live provider API calls against `.env` keys.)*
 
-See [PROJECT_STATE.md](PROJECT_STATE.md) for full architecture, database schema, and SSE event details.
+---
+
+## Key API Endpoints Summary
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `GET` | `/` | Serves the single-page light visual evaluation dashboard (`static/index.html`) |
+| `POST` | `/api/v1/query/stream` | Streams `query_analyzed`, `model_skipped`, `model_status`, `model_done`, and `evaluation_done` events over SSE |
+| `POST` | `/api/v1/query` | Synchronous multi-LLM evaluation returning candidate scores, selection reason, and winner |
+| `POST` | `/api/v1/queries/{query_id}/feedback` | Submits user rating (`{"rating": 1}` Helpful or `{"rating": -1}` Not Helpful) |
+| `GET` | `/api/v1/analytics` | Returns Model Performance Leaderboard (wins, win rate %, avg score, avg latency, positive votes) & ML router state |
+| `POST` | `/api/v1/router/train` | Trains the Scikit-learn `LogisticRegression` router on SQLite history (`>= 10` queries) and saves `models/router_model.joblib` |
+| `GET` | `/api/v1/history` | Fetches paginated query history, candidate responses, routing metadata, and user ratings |
+| `GET` | `/api/v1/health` | Reports API health, provider key availability, SQLite status, and ML router readiness |
+
+For full database schema and internal design notes, see [`PROJECT_STATE.md`](PROJECT_STATE.md).

@@ -1,769 +1,958 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Adaptive Multi-LLM Evaluation — Phase 3</title>
-<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-<style>
-  :root {
-    --bg: #0d1117; --surface: #161b22; --surface2: #21262d;
-    --border: #30363d; --text: #c9d1d9; --text-muted: #8b949e;
-    --accent: #58a6ff; --success: #3fb950; --warning: #d29922;
-    --error: #f85149; --winner: #ffd700;
-    --gemini: #4285f4; --groq: #00c5b2; --openrouter: #9b59b6;
-    --rag: #e67e22; --cache: #27ae60;
-  }
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { background: var(--bg); color: var(--text); font-family: 'Segoe UI', system-ui, sans-serif; min-height: 100vh; }
-  .header { background: linear-gradient(135deg, #161b22 0%, #0d1117 100%); border-bottom: 1px solid var(--border); padding: 20px 32px; display: flex; align-items: center; gap: 16px; }
-  .header-logo { font-size: 28px; }
-  .header-title { font-size: 20px; font-weight: 700; color: #fff; }
-  .header-sub { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
-  .header-badges { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }
-  .badge { padding: 3px 10px; border-radius: 20px; font-size: 11px; font-weight: 600; }
-  .badge-blue { background: rgba(88,166,255,.15); color: var(--accent); border: 1px solid rgba(88,166,255,.3); }
-  .badge-green { background: rgba(63,185,80,.15); color: var(--success); border: 1px solid rgba(63,185,80,.3); }
-  .badge-rag { background: rgba(230,126,34,.15); color: var(--rag); border: 1px solid rgba(230,126,34,.3); }
-  .badge-cache { background: rgba(39,174,96,.15); color: var(--cache); border: 1px solid rgba(39,174,96,.3); }
-  .main { max-width: 1400px; margin: 0 auto; padding: 24px 20px; }
-
-  /* ── Input Section ──────────────────────────────────────────────── */
-  .input-card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 24px; margin-bottom: 20px; }
-  .input-label { font-size: 13px; font-weight: 600; color: var(--text-muted); margin-bottom: 10px; text-transform: uppercase; letter-spacing: .5px; }
-  textarea { width: 100%; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; color: var(--text); font-size: 15px; padding: 14px; resize: vertical; min-height: 90px; outline: none; transition: border-color .2s; font-family: inherit; }
-  textarea:focus { border-color: var(--accent); }
-  .btn { padding: 10px 22px; border-radius: 8px; border: none; font-size: 14px; font-weight: 600; cursor: pointer; transition: all .2s; display: inline-flex; align-items: center; gap: 8px; }
-  .btn-primary { background: var(--accent); color: #000; }
-  .btn-primary:hover { background: #79b8ff; }
-  .btn-primary:disabled { opacity: .5; cursor: not-allowed; }
-  .btn-secondary { background: var(--surface2); color: var(--text-muted); border: 1px solid var(--border); }
-  .btn-secondary:hover { background: var(--border); }
-  .btn-danger { background: rgba(248,81,73,.15); color: var(--error); border: 1px solid rgba(248,81,73,.3); }
-  .btn-danger:hover { background: rgba(248,81,73,.25); }
-  .btn-rag { background: rgba(230,126,34,.15); color: var(--rag); border: 1px solid rgba(230,126,34,.3); }
-  .btn-rag:hover { background: rgba(230,126,34,.25); }
-  .input-actions { display: flex; gap: 10px; margin-top: 12px; flex-wrap: wrap; align-items: center; }
-  .spinner { width: 16px; height: 16px; border: 2px solid rgba(0,0,0,.3); border-top-color: #000; border-radius: 50%; animation: spin .7s linear infinite; }
-  @keyframes spin { to { transform: rotate(360deg); } }
-
-  /* ── RAG Upload Panel ───────────────────────────────────────────── */
-  .rag-panel { background: var(--surface); border: 1px solid rgba(230,126,34,.3); border-radius: 12px; padding: 20px; margin-bottom: 20px; }
-  .rag-panel-header { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; cursor: pointer; user-select: none; }
-  .rag-panel-title { font-size: 14px; font-weight: 700; color: var(--rag); }
-  .rag-panel-toggle { margin-left: auto; color: var(--text-muted); font-size: 12px; }
-  .rag-panel-body { display: none; }
-  .rag-panel-body.open { display: block; }
-  .rag-upload-zone { border: 2px dashed rgba(230,126,34,.4); border-radius: 8px; padding: 20px; text-align: center; color: var(--text-muted); font-size: 13px; cursor: pointer; transition: border-color .2s; }
-  .rag-upload-zone:hover, .rag-upload-zone.drag-over { border-color: var(--rag); background: rgba(230,126,34,.05); }
-  .rag-upload-zone input[type=file] { display: none; }
-  .rag-doc-list { margin-top: 14px; }
-  .rag-doc-item { display: flex; align-items: center; gap: 10px; padding: 8px 12px; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; margin-bottom: 6px; font-size: 13px; }
-  .rag-doc-name { flex: 1; color: var(--text); }
-  .rag-doc-chunks { color: var(--text-muted); font-size: 11px; }
-  .rag-doc-del { background: none; border: none; color: var(--error); cursor: pointer; font-size: 14px; padding: 2px 6px; border-radius: 4px; }
-  .rag-doc-del:hover { background: rgba(248,81,73,.1); }
-  .rag-status { margin-top: 10px; font-size: 12px; color: var(--text-muted); }
-
-  /* ── Banners ──────────────────────────────────────────────────────── */
-  #analysis-banner { display: none; margin-bottom: 16px; }
-  .banner-card { background: var(--surface2); border: 1px solid var(--border); border-radius: 10px; padding: 14px 18px; }
-  .banner-title { font-size: 11px; color: var(--text-muted); font-weight: 600; text-transform: uppercase; letter-spacing: .5px; margin-bottom: 10px; }
-  .banner-chips { display: flex; flex-wrap: wrap; gap: 8px; }
-  .chip { padding: 4px 12px; border-radius: 20px; font-size: 12px; font-weight: 600; }
-  .chip-intent { background: rgba(88,166,255,.15); color: var(--accent); }
-  .chip-complexity { background: rgba(210,153,34,.15); color: var(--warning); }
-  .chip-routing { background: rgba(63,185,80,.15); color: var(--success); }
-  .chip-models { background: rgba(155,89,182,.15); color: #9b59b6; }
-
-  #rag-banner { display: none; margin-bottom: 16px; }
-  .rag-banner-card { background: rgba(230,126,34,.08); border: 1px solid rgba(230,126,34,.3); border-radius: 10px; padding: 14px 18px; }
-  .rag-banner-title { font-size: 12px; font-weight: 700; color: var(--rag); margin-bottom: 8px; }
-  .rag-source-list { display: flex; flex-direction: column; gap: 6px; }
-  .rag-source-item { background: rgba(230,126,34,.06); border: 1px solid rgba(230,126,34,.2); border-radius: 6px; padding: 8px 12px; }
-  .rag-source-meta { font-size: 11px; color: var(--rag); font-weight: 600; margin-bottom: 3px; }
-  .rag-source-preview { font-size: 12px; color: var(--text-muted); line-height: 1.4; }
-
-  #cache-banner { display: none; margin-bottom: 16px; }
-  .cache-banner-card { background: rgba(39,174,96,.08); border: 1px solid rgba(39,174,96,.3); border-radius: 10px; padding: 14px 18px; }
-  .cache-banner-title { font-size: 13px; font-weight: 700; color: var(--cache); margin-bottom: 4px; }
-  .cache-banner-sub { font-size: 12px; color: var(--text-muted); }
-
-  /* ── Winner Card ──────────────────────────────────────────────────── */
-  #winner-card { display: none; margin-bottom: 20px; background: linear-gradient(135deg, rgba(255,215,0,.08) 0%, rgba(255,215,0,.03) 100%); border: 1px solid rgba(255,215,0,.35); border-radius: 12px; padding: 22px 24px; }
-  .winner-header { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
-  .winner-crown { font-size: 24px; }
-  .winner-title { font-size: 18px; font-weight: 700; color: var(--winner); }
-  .winner-score { margin-left: auto; font-size: 20px; font-weight: 800; color: var(--winner); }
-  .winner-reason { font-size: 13px; color: var(--text-muted); padding: 10px 14px; background: rgba(255,215,0,.05); border-radius: 6px; margin-bottom: 14px; border-left: 3px solid var(--winner); line-height: 1.5; }
-  .winner-response { font-size: 14px; color: var(--text); line-height: 1.6; max-height: 300px; overflow-y: auto; padding: 14px; background: var(--bg); border-radius: 8px; }
-  .winner-response h1,.winner-response h2,.winner-response h3 { color: var(--accent); margin: 12px 0 6px; }
-  .winner-response code { background: var(--surface2); padding: 2px 6px; border-radius: 4px; font-size: 12px; }
-  .winner-response pre { background: var(--surface2); padding: 12px; border-radius: 6px; overflow-x: auto; margin: 8px 0; }
-  .rag-augmented-badge { display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px; background: rgba(230,126,34,.15); color: var(--rag); border-radius: 20px; font-size: 11px; font-weight: 600; border: 1px solid rgba(230,126,34,.3); margin-left: 8px; }
-
-  /* ── Model Grid ───────────────────────────────────────────────────── */
-  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-bottom: 20px; }
-  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
-  .model-card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; transition: border-color .3s, box-shadow .3s; }
-  .model-card.winner { border-color: var(--winner); box-shadow: 0 0 24px rgba(255,215,0,.2); }
-  .card-header { padding: 14px 16px; border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 10px; }
-  .provider-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
-  .dot-gemini { background: var(--gemini); }
-  .dot-groq { background: var(--groq); }
-  .dot-openrouter { background: var(--openrouter); }
-  .provider-name { font-size: 14px; font-weight: 700; flex: 1; }
-  .card-timer { font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
-  .card-status { font-size: 11px; padding: 2px 8px; border-radius: 10px; font-weight: 600; }
-  .status-generating { background: rgba(88,166,255,.15); color: var(--accent); }
-  .status-retrying { background: rgba(210,153,34,.15); color: var(--warning); }
-  .status-done { background: rgba(63,185,80,.15); color: var(--success); }
-  .status-error { background: rgba(248,81,73,.15); color: var(--error); }
-  .status-skipped { background: rgba(139,148,158,.12); color: var(--text-muted); }
-  .status-waiting { background: rgba(139,148,158,.12); color: var(--text-muted); }
-  .card-body { padding: 16px; }
-  .model-response { font-size: 13px; color: var(--text); line-height: 1.55; max-height: 240px; overflow-y: auto; }
-  .model-response h1,.model-response h2,.model-response h3 { color: var(--accent); font-size: 13px; margin: 8px 0 4px; }
-  .model-response code { background: var(--surface2); padding: 1px 5px; border-radius: 3px; font-size: 11px; }
-  .model-response pre { background: var(--surface2); padding: 10px; border-radius: 5px; overflow-x: auto; margin: 6px 0; font-size: 11px; }
-  .placeholder-text { color: var(--text-muted); font-style: italic; font-size: 13px; }
-  .skipped-card { text-align: center; padding: 24px 16px; color: var(--text-muted); }
-  .skipped-icon { font-size: 32px; margin-bottom: 8px; }
-  .skipped-label { font-size: 13px; font-weight: 600; }
-  .skipped-reason { font-size: 11px; margin-top: 4px; }
-
-  /* Metric bars */
-  .metrics-section { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
-  .metric-row { margin-bottom: 7px; }
-  .metric-label { display: flex; justify-content: space-between; font-size: 11px; color: var(--text-muted); margin-bottom: 3px; }
-  .metric-bar-bg { background: var(--bg); border-radius: 4px; height: 5px; overflow: hidden; }
-  .metric-bar-fill { height: 5px; border-radius: 4px; transition: width 1s ease; }
-  .bar-relevance { background: linear-gradient(90deg, #58a6ff, #79b8ff); }
-  .bar-accuracy { background: linear-gradient(90deg, #3fb950, #56d364); }
-  .bar-completeness { background: linear-gradient(90deg, #d29922, #e3b341); }
-  .bar-clarity { background: linear-gradient(90deg, #9b59b6, #b270e3); }
-  .total-score { text-align: right; font-size: 13px; font-weight: 700; color: var(--text); margin-top: 8px; }
-  .consensus-badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 10px; font-size: 10px; font-weight: 600; margin-top: 6px; }
-  .consensus-ok { background: rgba(63,185,80,.15); color: var(--success); }
-  .consensus-outlier { background: rgba(248,81,73,.15); color: var(--error); }
-  .winner-badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; background: rgba(255,215,0,.12); color: var(--winner); border-radius: 10px; font-size: 10px; font-weight: 700; margin-top: 4px; }
-
-  /* ── History ──────────────────────────────────────────────────────── */
-  .section-title { font-size: 15px; font-weight: 700; color: var(--text); margin-bottom: 12px; display: flex; align-items: center; gap: 8px; }
-  .history-panel { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; margin-bottom: 20px; }
-  .history-header { padding: 14px 18px; display: flex; align-items: center; gap: 10px; cursor: pointer; border-bottom: 1px solid var(--border); }
-  .history-header:hover { background: var(--surface2); }
-  .history-toggle { margin-left: auto; color: var(--text-muted); font-size: 12px; }
-  .history-body { display: none; }
-  .history-body.open { display: block; }
-  .history-item { padding: 14px 18px; border-bottom: 1px solid var(--border); }
-  .history-item:last-child { border-bottom: none; }
-  .history-prompt { font-size: 13px; color: var(--text); margin-bottom: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .history-meta { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
-  .history-badge { padding: 2px 8px; border-radius: 10px; font-size: 10px; font-weight: 600; }
-  .badge-winner-prov { background: rgba(255,215,0,.12); color: var(--winner); }
-  .badge-score { background: rgba(63,185,80,.15); color: var(--success); }
-  .badge-intent { background: rgba(88,166,255,.12); color: var(--accent); }
-  .badge-rag-hist { background: rgba(230,126,34,.15); color: var(--rag); }
-  .badge-cache-hist { background: rgba(39,174,96,.15); color: var(--cache); }
-  .badge-ts { color: var(--text-muted); font-size: 10px; }
-  .history-empty { padding: 24px; text-align: center; color: var(--text-muted); font-size: 13px; }
-  .history-load-btn { padding: 12px; text-align: center; border-top: 1px solid var(--border); }
-
-  /* ── Cache indicator bar ─────────────────────────────────────────── */
-  #cache-info-bar { display: none; padding: 8px 14px; background: rgba(39,174,96,.08); border: 1px solid rgba(39,174,96,.3); border-radius: 8px; margin-bottom: 14px; font-size: 12px; color: var(--cache); display: none; align-items: center; gap: 8px; }
-
-  /* ── Misc ──────────────────────────────────────────────────────────── */
-  #error-banner { display: none; background: rgba(248,81,73,.1); border: 1px solid rgba(248,81,73,.3); border-radius: 8px; padding: 12px 16px; margin-bottom: 16px; color: var(--error); font-size: 13px; }
-  .divider { border: none; border-top: 1px solid var(--border); margin: 20px 0; }
-</style>
-</head>
-<body>
-
-<div class="header">
-  <div class="header-logo">🧠</div>
-  <div>
-    <div class="header-title">Adaptive Multi-LLM Evaluation System</div>
-    <div class="header-sub">Phase 3 — Live Streaming SSE · NLP Routing · RAG Knowledge Grounding · Redis Cache</div>
-  </div>
-  <div class="header-badges">
-    <span class="badge badge-blue">Gemini</span>
-    <span class="badge badge-green">Groq</span>
-    <span class="badge badge-blue">OpenRouter</span>
-    <span class="badge badge-rag">📚 RAG</span>
-    <span class="badge badge-cache">⚡ Cache</span>
-  </div>
-</div>
-
-<div class="main">
-
-  <!-- ── RAG Knowledge Base Upload ─────────────────────────────── -->
-  <div class="rag-panel">
-    <div class="rag-panel-header" onclick="toggleRagPanel()">
-      <span>📚</span>
-      <span class="rag-panel-title">Knowledge Base — RAG Document Upload</span>
-      <span class="badge badge-rag" id="rag-doc-count-badge">0 docs</span>
-      <span class="rag-panel-toggle" id="rag-panel-toggle">▼ Expand</span>
-    </div>
-    <div class="rag-panel-body" id="rag-panel-body">
-      <div class="rag-upload-zone" id="rag-drop-zone" onclick="document.getElementById('rag-file-input').click()" ondragover="onDragOver(event)" ondragleave="onDragLeave(event)" ondrop="onDrop(event)">
-        <input type="file" id="rag-file-input" accept=".txt,.md,.pdf" onchange="onFileSelected(event)" />
-        <div style="font-size: 28px; margin-bottom: 8px;">📄</div>
-        <div style="font-weight: 600; color: var(--rag); margin-bottom: 4px;">Drop or click to upload a document</div>
-        <div style="font-size: 11px;">Supported: .txt, .md, .pdf (max 10 MB) · Stored in ChromaDB · Augments all future queries</div>
-      </div>
-      <div class="rag-status" id="rag-upload-status"></div>
-      <div class="rag-doc-list" id="rag-doc-list"></div>
-      <div style="margin-top: 10px; display: flex; gap: 10px;">
-        <button class="btn btn-secondary" onclick="loadDocumentList()" style="font-size: 12px; padding: 6px 14px;">🔄 Refresh List</button>
-        <button class="btn btn-danger" onclick="clearCache()" style="font-size: 12px; padding: 6px 14px;">🗑️ Clear Query Cache</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- ── Query Input ──────────────────────────────────────────── -->
-  <div class="input-card">
-    <div class="input-label">Enter your prompt</div>
-    <textarea id="prompt-input" placeholder="Ask anything — the system will analyze intent, retrieve relevant context from your uploaded documents, and fan out to all 3 LLMs in parallel..." rows="3"></textarea>
-    <div class="input-actions">
-      <button class="btn btn-primary" id="run-btn" onclick="runQuery()">
-        <span id="btn-icon">🚀</span>
-        <span id="btn-text">Run Multi-LLM Evaluation</span>
-      </button>
-      <button class="btn btn-secondary" onclick="clearResults()">✕ Clear</button>
-    </div>
-  </div>
-
-  <!-- ── Error Banner ─────────────────────────────────────────── -->
-  <div id="error-banner"></div>
-
-  <!-- ── Cache Hit Banner ─────────────────────────────────────── -->
-  <div id="cache-banner">
-    <div class="cache-banner-card">
-      <div class="cache-banner-title">⚡ Cache Hit — Instant Response</div>
-      <div class="cache-banner-sub" id="cache-banner-sub">This exact query was answered before. Returning cached result instantly — no LLM calls needed.</div>
-    </div>
-  </div>
-
-  <!-- ── NLP Routing Banner ───────────────────────────────────── -->
-  <div id="analysis-banner">
-    <div class="banner-card">
-      <div class="banner-title">🧠 NLP Routing Analysis</div>
-      <div class="banner-chips" id="analysis-chips"></div>
-    </div>
-  </div>
-
-  <!-- ── RAG Retrieved Banner ─────────────────────────────────── -->
-  <div id="rag-banner">
-    <div class="rag-banner-card">
-      <div class="rag-banner-title" id="rag-banner-title">📚 RAG Context Retrieved</div>
-      <div class="rag-source-list" id="rag-source-list"></div>
-    </div>
-  </div>
-
-  <!-- ── Winner Card ──────────────────────────────────────────── -->
-  <div id="winner-card">
-    <div class="winner-header">
-      <span class="winner-crown">🏆</span>
-      <span class="winner-title" id="winner-title">Best Response</span>
-      <span id="rag-augmented-label"></span>
-      <span class="winner-score" id="winner-score"></span>
-    </div>
-    <div class="winner-reason" id="winner-reason"></div>
-    <div class="winner-response" id="winner-response"></div>
-  </div>
-
-  <!-- ── 3-Column Model Grid ──────────────────────────────────── -->
-  <div class="grid" id="model-grid">
-    <div class="model-card" id="card-Gemini">
-      <div class="card-header">
-        <div class="provider-dot dot-gemini"></div>
-        <div class="provider-name">Gemini</div>
-        <div class="card-timer" id="timer-Gemini">–</div>
-        <div class="card-status status-waiting" id="status-Gemini">Waiting</div>
-      </div>
-      <div class="card-body">
-        <div class="model-response placeholder-text" id="response-Gemini">Waiting for query...</div>
-        <div class="metrics-section" id="metrics-Gemini" style="display:none"></div>
-      </div>
-    </div>
-    <div class="model-card" id="card-Groq">
-      <div class="card-header">
-        <div class="provider-dot dot-groq"></div>
-        <div class="provider-name">Groq</div>
-        <div class="card-timer" id="timer-Groq">–</div>
-        <div class="card-status status-waiting" id="status-Groq">Waiting</div>
-      </div>
-      <div class="card-body">
-        <div class="model-response placeholder-text" id="response-Groq">Waiting for query...</div>
-        <div class="metrics-section" id="metrics-Groq" style="display:none"></div>
-      </div>
-    </div>
-    <div class="model-card" id="card-OpenRouter">
-      <div class="card-header">
-        <div class="provider-dot dot-openrouter"></div>
-        <div class="provider-name">OpenRouter</div>
-        <div class="card-timer" id="timer-OpenRouter">–</div>
-        <div class="card-status status-waiting" id="status-OpenRouter">Waiting</div>
-      </div>
-      <div class="card-body">
-        <div class="model-response placeholder-text" id="response-OpenRouter">Waiting for query...</div>
-        <div class="metrics-section" id="metrics-OpenRouter" style="display:none"></div>
-      </div>
-    </div>
-  </div>
-
-  <!-- ── History ──────────────────────────────────────────────── -->
-  <div class="history-panel">
-    <div class="history-header" onclick="toggleHistory()">
-      <span>📋</span>
-      <span style="font-weight: 700; font-size: 14px;">Query History</span>
-      <span class="badge badge-blue" id="history-count-badge">0 queries</span>
-      <span class="history-toggle" id="history-toggle">▼ Expand</span>
-    </div>
-    <div class="history-body" id="history-body">
-      <div class="history-empty" id="history-empty">No queries yet.</div>
-      <div id="history-items"></div>
-      <div class="history-load-btn">
-        <button class="btn btn-secondary" onclick="loadHistory()" style="font-size: 12px;">🔄 Refresh History</button>
-      </div>
-    </div>
-  </div>
-
-</div><!-- /main -->
-
-<script>
-const API = '/api/v1';
-let timers = {};
-let startTimes = {};
-let isRunning = false;
-let ragPanelOpen = false;
-let historyOpen = false;
-
-// ── Utility ───────────────────────────────────────────────────────────────
-const $ = id => document.getElementById(id);
-function pKey(name) { return name.replace(/\s+/g, ''); }
-function fmt(ms) { return ms < 1000 ? Math.round(ms) + 'ms' : (ms/1000).toFixed(1) + 's'; }
-function reltime(ts) {
-  const d = (Date.now() - new Date(ts)) / 1000;
-  if (d < 60) return 'just now';
-  if (d < 3600) return Math.floor(d/60) + 'm ago';
-  if (d < 86400) return Math.floor(d/3600) + 'h ago';
-  return Math.floor(d/86400) + 'd ago';
-}
-function renderMd(text) {
-  if (!text) return '';
-  try { return marked.parse(text); } catch { return text.replace(/</g,'&lt;'); }
-}
-function setStatus(provider, cls, label) {
-  const el = $('status-' + pKey(provider));
-  if (!el) return;
-  el.className = 'card-status ' + cls;
-  el.textContent = label;
-}
-function startTimer(provider) {
-  startTimes[provider] = Date.now();
-  timers[provider] = setInterval(() => {
-    const el = $('timer-' + pKey(provider));
-    if (el) el.textContent = fmt(Date.now() - startTimes[provider]);
-  }, 50);
-}
-function stopTimer(provider, latencyMs) {
-  clearInterval(timers[provider]);
-  const el = $('timer-' + pKey(provider));
-  if (el && latencyMs != null) el.textContent = fmt(latencyMs);
-}
-
-// ── RAG Panel ─────────────────────────────────────────────────────────────
-function toggleRagPanel() {
-  ragPanelOpen = !ragPanelOpen;
-  $('rag-panel-body').className = 'rag-panel-body' + (ragPanelOpen ? ' open' : '');
-  $('rag-panel-toggle').textContent = ragPanelOpen ? '▲ Collapse' : '▼ Expand';
-  if (ragPanelOpen) loadDocumentList();
-}
-function onDragOver(e) { e.preventDefault(); $('rag-drop-zone').classList.add('drag-over'); }
-function onDragLeave(e) { $('rag-drop-zone').classList.remove('drag-over'); }
-function onDrop(e) {
-  e.preventDefault();
-  $('rag-drop-zone').classList.remove('drag-over');
-  if (e.dataTransfer.files.length) uploadFile(e.dataTransfer.files[0]);
-}
-function onFileSelected(e) { if (e.target.files.length) uploadFile(e.target.files[0]); }
-
-async function uploadFile(file) {
-  const statusEl = $('rag-upload-status');
-  statusEl.textContent = `⏳ Uploading "${file.name}"...`;
-  statusEl.style.color = 'var(--warning)';
-  const form = new FormData();
-  form.append('file', file);
-  try {
-    const res = await fetch(`${API}/documents`, { method: 'POST', body: form });
-    const data = await res.json();
-    if (data.success) {
-      statusEl.textContent = `✅ "${data.filename}" ingested — ${data.chunks_stored} chunks stored.`;
-      statusEl.style.color = 'var(--success)';
-    } else {
-      statusEl.textContent = `❌ ${data.detail || data.message}`;
-      statusEl.style.color = 'var(--error)';
-    }
-  } catch (e) {
-    statusEl.textContent = `❌ Upload failed: ${e.message}`;
-    statusEl.style.color = 'var(--error)';
-  }
-  loadDocumentList();
-  $('rag-file-input').value = '';
-}
-
-async function loadDocumentList() {
-  try {
-    const res = await fetch(`${API}/documents`);
-    const data = await res.json();
-    const docs = data.documents || [];
-    $('rag-doc-count-badge').textContent = `${docs.length} doc${docs.length !== 1 ? 's' : ''}`;
-    const listEl = $('rag-doc-list');
-    if (!docs.length) { listEl.innerHTML = '<div class="rag-status" style="color:var(--text-muted)">No documents uploaded yet.</div>'; return; }
-    listEl.innerHTML = docs.map(d => `
-      <div class="rag-doc-item">
-        <span style="font-size:16px">${d.mime_type === 'application/pdf' ? '📄' : '📝'}</span>
-        <span class="rag-doc-name">${d.filename}</span>
-        <span class="rag-doc-chunks">${d.total_chunks} chunks</span>
-        <button class="rag-doc-del" onclick="deleteDoc('${d.doc_id}')" title="Delete">✕</button>
-      </div>
-    `).join('');
-  } catch (e) { console.error('loadDocumentList:', e); }
-}
-
-async function deleteDoc(docId) {
-  if (!confirm('Delete this document from the knowledge base?')) return;
-  try {
-    const res = await fetch(`${API}/documents/${docId}`, { method: 'DELETE' });
-    await res.json();
-  } catch {}
-  loadDocumentList();
-}
-
-async function clearCache() {
-  if (!confirm('Clear the entire query result cache?')) return;
-  try {
-    const res = await fetch(`${API}/cache`, { method: 'DELETE' });
-    const data = await res.json();
-    alert(`Cache cleared. ${data.removed_entries} entries removed.`);
-  } catch (e) { alert('Failed to clear cache: ' + e.message); }
-}
-
-// ── Reset UI ───────────────────────────────────────────────────────────────
-function resetProviderCard(name) {
-  const pk = pKey(name);
-  const card = $('card-' + pk);
-  if (!card) return;
-  card.className = 'model-card';
-  card.innerHTML = `
-    <div class="card-header">
-      <div class="provider-dot dot-${pk.toLowerCase()}"></div>
-      <div class="provider-name">${name}</div>
-      <div class="card-timer" id="timer-${pk}">–</div>
-      <div class="card-status status-waiting" id="status-${pk}">Waiting</div>
-    </div>
-    <div class="card-body">
-      <div class="model-response placeholder-text" id="response-${pk}">Waiting for query...</div>
-      <div class="metrics-section" id="metrics-${pk}" style="display:none"></div>
-    </div>`;
-  clearInterval(timers[name]);
-}
-function clearResults() {
-  ['Gemini','Groq','OpenRouter'].forEach(resetProviderCard);
-  $('winner-card').style.display = 'none';
-  $('analysis-banner').style.display = 'none';
-  $('rag-banner').style.display = 'none';
-  $('cache-banner').style.display = 'none';
-  $('error-banner').style.display = 'none';
-}
-
-// ── Run Query ─────────────────────────────────────────────────────────────
-async function runQuery() {
-  const prompt = $('prompt-input').value.trim();
-  if (!prompt) return;
-  if (isRunning) return;
-  isRunning = true;
-  clearResults();
-
-  const btn = $('run-btn');
-  btn.disabled = true;
-  $('btn-icon').outerHTML = '<div class="spinner" id="btn-icon"></div>';
-  $('btn-text').textContent = 'Running…';
-
-  ['Gemini','Groq','OpenRouter'].forEach(p => {
-    setStatus(p, 'status-waiting', 'Waiting');
-    startTimes[p] = Date.now();
-  });
-
-  try {
-    const res = await fetch(`${API}/query/stream`, {
-      method: 'POST', headers: {'Content-Type':'application/json'},
-      body: JSON.stringify({ prompt }),
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const reader = res.body.getReader();
-    const dec = new TextDecoder();
-    let buf = '';
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buf += dec.decode(value, { stream: true });
-      const parts = buf.split('\n\n');
-      buf = parts.pop();
-      for (const part of parts) {
-        const line = part.trim();
-        if (line.startsWith('data: ')) {
-          try { handleEvent(JSON.parse(line.slice(6))); } catch {}
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Adaptive Multi-LLM Evaluation Dashboard</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            brand: { 50: '#eef2ff', 100: '#e0e7ff', 500: '#6366f1', 600: '#4f46e5', 700: '#4338ca' }
+          }
         }
       }
     }
-  } catch (e) {
-    $('error-banner').style.display = 'block';
-    $('error-banner').textContent = '❌ Stream error: ' + e.message;
-  } finally {
-    isRunning = false;
-    btn.disabled = false;
-    const iconEl = document.getElementById('btn-icon');
-    if (iconEl) iconEl.outerHTML = '<span id="btn-icon">🚀</span>';
-    $('btn-text').textContent = 'Run Multi-LLM Evaluation';
-    loadHistory();
-  }
-}
+  </script>
+  <style>
+    pre code { font-family: 'JetBrains Mono', monospace; font-size: 0.85rem; }
+    .prose code { background-color: #f1f5f9; padding: 0.15rem 0.35rem; border-radius: 0.25rem; font-family: 'JetBrains Mono', monospace; font-size: 0.85em; }
+    .prose pre { background-color: #0f172a; color: #f8fafc; padding: 0.85rem; border-radius: 0.5rem; overflow-x: auto; margin-top: 0.65rem; margin-bottom: 0.65rem; }
+    .prose pre code { background-color: transparent; padding: 0; color: inherit; }
+    .prose h1, .prose h2, .prose h3, .prose h4 { font-weight: 700; color: #1e293b; margin-top: 0.75rem; margin-bottom: 0.35rem; }
+    .prose p { margin-bottom: 0.5rem; line-height: 1.55; }
+    .prose ul, .prose ol { margin-left: 1.25rem; margin-bottom: 0.5rem; }
+    .prose ul { list-style-type: disc; }
+    .prose ol { list-style-type: decimal; }
+    .metric-bar { transition: width 0.7s cubic-bezier(0.4, 0, 0.2, 1); }
+    @keyframes slideDown { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: translateY(0); } }
+    .slide-down { animation: slideDown 0.35s ease-out forwards; }
+    .card-skipped { opacity: 0.6; }
+    .card-winner-glow { box-shadow: 0 0 0 3px rgba(245,158,11,0.4), 0 20px 25px -5px rgba(0,0,0,0.1); }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen font-sans flex flex-col antialiased">
 
-// ── Event Handlers ─────────────────────────────────────────────────────────
-function handleEvent(ev) {
-  switch (ev.event) {
-    case 'cache_hit':      return handleCacheHit(ev);
-    case 'query_analyzed': return handleQueryAnalyzed(ev);
-    case 'rag_retrieved':  return handleRagRetrieved(ev);
-    case 'model_status':   return handleModelStatus(ev);
-    case 'model_skipped':  return handleModelSkipped(ev);
-    case 'model_done':     return handleModelDone(ev);
-    case 'evaluation_done':return handleEvaluationDone(ev);
-  }
-}
-
-function handleCacheHit(ev) {
-  $('cache-banner').style.display = 'block';
-  $('cache-banner-sub').textContent = `Cached result returned instantly. Provider: ${ev.winning_provider} (${ev.winning_model}). No LLM calls made.`;
-
-  // Show winner card from cache
-  if (ev.final_response) {
-    const wc = $('winner-card');
-    wc.style.display = 'block';
-    $('winner-title').textContent = `⚡ ${ev.winning_provider} (${ev.winning_model}) — Cached`;
-    $('winner-score').textContent = '';
-    $('winner-reason').textContent = ev.selection_reason || 'Returned from cache.';
-    $('winner-response').innerHTML = renderMd(ev.final_response);
-  }
-
-  // Render RAG sources if present in cache
-  if (ev.rag_sources && ev.rag_sources.length) handleRagRetrieved({ sources: ev.rag_sources });
-
-  // Mark all cards as cached
-  ['Gemini','Groq','OpenRouter'].forEach(p => {
-    setStatus(p, 'status-done', '⚡ Cached');
-    const el = $('response-' + pKey(p));
-    if (el) { el.className = 'model-response placeholder-text'; el.textContent = 'Result served from cache.'; }
-  });
-
-  // Render candidates if available
-  if (ev.candidates && ev.candidates.length) {
-    ev.candidates.forEach(c => {
-      const pk = pKey(c.provider_name);
-      const el = $('response-' + pk);
-      if (el) { el.className = 'model-response'; el.innerHTML = renderMd(c.response_text); }
-      if (c.scores) renderMetrics(c.provider_name, c.scores, c.is_winner);
-      stopTimer(c.provider_name, c.latency_ms);
-    });
-  }
-}
-
-function handleQueryAnalyzed(ev) {
-  const banner = $('analysis-banner');
-  banner.style.display = 'block';
-  const chips = $('analysis-chips');
-  const routeColor = ev.routing_mode === 'fast_single' ? '#d29922' : '#3fb950';
-  chips.innerHTML = `
-    <span class="chip chip-intent">🎯 Intent: ${ev.intent}</span>
-    <span class="chip chip-complexity">⚡ Complexity: ${ev.complexity}</span>
-    <span class="chip chip-routing" style="background:rgba(${ev.routing_mode==='fast_single'?'210,153,34':'63,185,80'},.15);color:${routeColor}">
-      🔀 ${ev.routing_mode === 'fast_single' ? '⚡ Fast-Single Route' : '🌐 Multi-LLM Eval'}
-    </span>
-    <span class="chip chip-models">🤖 ${ev.recommended_models.join(', ')}</span>
-  `;
-  // Start timers for active providers
-  ev.recommended_models.forEach(p => startTimer(p));
-}
-
-function handleRagRetrieved(ev) {
-  if (!ev.sources || !ev.sources.length) return;
-  $('rag-banner').style.display = 'block';
-  $('rag-banner-title').textContent = `📚 RAG Context Retrieved — ${ev.sources.length} relevant chunk(s)`;
-  const list = $('rag-source-list');
-  list.innerHTML = ev.sources.map((s, i) => `
-    <div class="rag-source-item">
-      <div class="rag-source-meta">Source ${i+1}: ${s.filename} · Relevance: ${(s.similarity*100).toFixed(0)}%</div>
-      <div class="rag-source-preview">${(s.text_preview || s.text || '').replace(/</g,'&lt;')}</div>
-    </div>
-  `).join('');
-  $('rag-augmented-label').innerHTML = '<span class="rag-augmented-badge">📚 RAG Augmented</span>';
-}
-
-function handleModelStatus(ev) {
-  const p = ev.provider;
-  if (ev.status === 'generating') {
-    if (!startTimes[p]) startTimer(p);
-    setStatus(p, 'status-generating', '⏳ Generating');
-    const el = $('response-' + pKey(p));
-    if (el) { el.className = 'model-response placeholder-text'; el.textContent = ev.message || 'Generating…'; }
-  } else if (ev.status === 'retrying') {
-    setStatus(p, 'status-retrying', '🔄 Retrying');
-    const el = $('response-' + pKey(p));
-    if (el) el.textContent = ev.message || 'Switching fallback model…';
-  }
-}
-
-function handleModelSkipped(ev) {
-  const pk = pKey(ev.provider);
-  const card = $('card-' + pk);
-  if (!card) return;
-  clearInterval(timers[ev.provider]);
-  const hdr = card.querySelector('.card-header');
-  if (hdr) {
-    const statusEl = hdr.querySelector('.card-status');
-    if (statusEl) { statusEl.className = 'card-status status-skipped'; statusEl.textContent = '⏭️ Skipped'; }
-    const timer = hdr.querySelector('.card-timer');
-    if (timer) timer.textContent = '–';
-  }
-  const body = card.querySelector('.card-body');
-  if (body) body.innerHTML = `
-    <div class="skipped-card">
-      <div class="skipped-icon">⏭️</div>
-      <div class="skipped-label">Fast-Path Routing</div>
-      <div class="skipped-reason">${ev.message || 'Provider skipped'}</div>
-    </div>`;
-}
-
-function handleModelDone(ev) {
-  const p = ev.provider;
-  const pk = pKey(p);
-  stopTimer(p, ev.latency_ms);
-  if (ev.success === false || ev.error) {
-    setStatus(p, 'status-error', '❌ Error');
-    const el = $('response-' + pk);
-    if (el) { el.className = 'model-response'; el.innerHTML = `<span style="color:var(--error)">${(ev.response||ev.error||'Error').replace(/</g,'&lt;')}</span>`; }
-  } else {
-    setStatus(p, 'status-done', `✅ ${fmt(ev.latency_ms)}`);
-    const el = $('response-' + pk);
-    if (el) { el.className = 'model-response'; el.innerHTML = renderMd(ev.response || ''); }
-  }
-}
-
-function handleEvaluationDone(ev) {
-  // Winner card
-  const wc = $('winner-card');
-  wc.style.display = 'block';
-  $('winner-title').textContent = `${ev.winning_provider} (${ev.winning_model})`;
-  $('winner-score').textContent = ev.winner?.total_score != null ? ev.winner.total_score.toFixed(2) + '/10' : '';
-  $('winner-reason').textContent = ev.selection_reason || '';
-  $('winner-response').innerHTML = renderMd(ev.final_response || '');
-  if (ev.rag_augmented) {
-    $('rag-augmented-label').innerHTML = '<span class="rag-augmented-badge">📚 RAG Augmented</span>';
-  }
-
-  // Render metrics per candidate
-  if (ev.evaluations) {
-    Object.entries(ev.evaluations).forEach(([prov, data]) => {
-      if (data.scores) renderMetrics(prov, data.scores, data.is_winner);
-      if (data.is_winner) {
-        const card = $('card-' + pKey(prov));
-        if (card) card.classList.add('winner');
-      }
-    });
-  }
-  if (ev.candidates) {
-    ev.candidates.forEach(c => {
-      if (c.scores) renderMetrics(c.provider_name, c.scores, c.is_winner);
-    });
-  }
-
-  // RAG sources in evaluation (if not already shown)
-  if (ev.rag_sources && ev.rag_sources.length && $('rag-banner').style.display === 'none') {
-    handleRagRetrieved({ sources: ev.rag_sources });
-  }
-}
-
-function renderMetrics(provider, scores, isWinner) {
-  const pk = pKey(provider);
-  const sec = $('metrics-' + pk);
-  if (!sec) return;
-  sec.style.display = 'block';
-  const r = scores.relevance, a = scores.accuracy_confidence, co = scores.completeness, cl = scores.clarity;
-  const total = scores.total_score || 0;
-  const consScore = a?.details?.consensus_score;
-  const verFlag = a?.details?.verification_flag;
-  const consensusBadge = consScore != null
-    ? `<span class="consensus-badge ${verFlag === 'OUTLIER' ? 'consensus-outlier' : 'consensus-ok'}">
-        ${verFlag === 'OUTLIER' ? '⚠️ Outlier' : '✅ Consensus'} ${consScore.toFixed(2)}
-       </span>`
-    : '';
-  const winnerBadge = isWinner ? '<span class="winner-badge">🏆 Winner</span>' : '';
-  sec.innerHTML = `
-    <div class="metric-row"><div class="metric-label"><span>Relevance</span><span>${(r?.score||0).toFixed(1)}/10</span></div>
-      <div class="metric-bar-bg"><div class="metric-bar-fill bar-relevance" style="width:${(r?.score||0)*10}%"></div></div></div>
-    <div class="metric-row"><div class="metric-label"><span>Accuracy</span><span>${(a?.score||0).toFixed(1)}/10</span></div>
-      <div class="metric-bar-bg"><div class="metric-bar-fill bar-accuracy" style="width:${(a?.score||0)*10}%"></div></div></div>
-    <div class="metric-row"><div class="metric-label"><span>Completeness</span><span>${(co?.score||0).toFixed(1)}/10</span></div>
-      <div class="metric-bar-bg"><div class="metric-bar-fill bar-completeness" style="width:${(co?.score||0)*10}%"></div></div></div>
-    <div class="metric-row"><div class="metric-label"><span>Clarity</span><span>${(cl?.score||0).toFixed(1)}/10</span></div>
-      <div class="metric-bar-bg"><div class="metric-bar-fill bar-clarity" style="width:${(cl?.score||0)*10}%"></div></div></div>
-    <div class="total-score">Score: ${total.toFixed(2)}/10</div>
-    <div style="margin-top:4px">${winnerBadge}${consensusBadge}</div>`;
-}
-
-// ── History ────────────────────────────────────────────────────────────────
-function toggleHistory() {
-  historyOpen = !historyOpen;
-  $('history-body').className = 'history-body' + (historyOpen ? ' open' : '');
-  $('history-toggle').textContent = historyOpen ? '▲ Collapse' : '▼ Expand';
-  if (historyOpen) loadHistory();
-}
-
-async function loadHistory() {
-  try {
-    const res = await fetch(`${API}/history?limit=20&offset=0`);
-    const data = await res.json();
-    $('history-count-badge').textContent = `${data.total} quer${data.total !== 1 ? 'ies' : 'y'}`;
-    const items = data.items || [];
-    if (!items.length) { $('history-empty').style.display = 'block'; $('history-items').innerHTML = ''; return; }
-    $('history-empty').style.display = 'none';
-    $('history-items').innerHTML = items.map(it => {
-      const qa = it.query_analysis;
-      const intentBadge = qa ? `<span class="history-badge badge-intent">${qa.intent}</span>` : '';
-      const winner = it.candidates?.find(c => c.is_winner);
-      const scoreStr = winner ? winner.scores.total_score.toFixed(2) : '–';
-      return `
-        <div class="history-item">
-          <div class="history-prompt" title="${it.prompt.replace(/"/g,'&quot;')}">${it.prompt.replace(/</g,'&lt;')}</div>
-          <div class="history-meta">
-            <span class="history-badge badge-winner-prov">🏆 ${it.winning_provider}</span>
-            <span class="history-badge badge-score">${scoreStr}/10</span>
-            ${intentBadge}
-            <span class="badge-ts">${reltime(it.created_at)}</span>
+  <!-- Top Navigation Bar -->
+  <header class="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-sm">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+      <div class="flex items-center space-x-3">
+        <div class="w-10 h-10 rounded-xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center text-white shadow-md shadow-indigo-200">
+          <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 class="text-lg font-bold text-slate-900 leading-tight">Adaptive Multi-LLM Evaluation</h1>
+            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-700 uppercase tracking-wide">NLP + ML Routing</span>
           </div>
-        </div>`;
-    }).join('');
-  } catch (e) { console.error('loadHistory:', e); }
-}
+          <p class="text-xs text-slate-500 font-medium">Adaptive Routing · Semantic Consensus · Live SSE · Scikit-learn Router</p>
+        </div>
+      </div>
+      <div class="flex items-center space-x-3">
+        <div id="provider-badges" class="hidden sm:flex items-center space-x-2 text-xs">
+          <span id="badge-gemini" class="px-2.5 py-1 rounded-full font-medium bg-slate-100 text-slate-600 border border-slate-200 flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-slate-400"></span> Gemini</span>
+          <span id="badge-groq" class="px-2.5 py-1 rounded-full font-medium bg-slate-100 text-slate-600 border border-slate-200 flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-slate-400"></span> Groq</span>
+          <span id="badge-openrouter" class="px-2.5 py-1 rounded-full font-medium bg-slate-100 text-slate-600 border border-slate-200 flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-slate-400"></span> OpenRouter</span>
+        </div>
+        <a href="/docs" target="_blank" class="text-xs font-semibold px-3 py-1.5 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-100 transition flex items-center gap-1">
+          <span>Swagger API Docs</span>
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"></path></svg>
+        </a>
+      </div>
+    </div>
+  </header>
 
-// ── Init ───────────────────────────────────────────────────────────────────
-document.getElementById('prompt-input').addEventListener('keydown', e => {
-  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) runQuery();
-});
-loadHistory();
-</script>
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 flex-1 w-full space-y-6">
+
+    <!-- Model Performance Leaderboard Bar -->
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-5">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+        <div class="flex items-center gap-2 flex-wrap">
+          <span class="text-base">📊</span>
+          <h2 class="text-sm font-bold text-slate-900 uppercase tracking-wide">Model Performance Leaderboard</h2>
+          <span id="lb-total-queries" class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-700 border border-slate-200">0 queries</span>
+          <span id="ml-router-badge" class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-violet-50 text-violet-700 border border-violet-200">ML Router: Checking...</span>
+        </div>
+        <div class="flex items-center gap-2">
+          <button onclick="loadAnalytics()" class="text-xs font-semibold px-3 py-1.5 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-100 transition">🔄 Refresh</button>
+          <button id="btn-train-router" onclick="trainRouter()" class="text-xs font-semibold px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-700 text-white shadow-sm transition disabled:opacity-50 disabled:cursor-not-allowed">🧠 Retrain Router</button>
+        </div>
+      </div>
+      <div id="leaderboard-grid" class="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <div class="p-3 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-400 italic">Loading leaderboard...</div>
+      </div>
+      <div id="router-train-msg" class="hidden mt-3 text-xs font-medium px-3 py-2 rounded-lg"></div>
+    </div>
+
+    <!-- Prompt Query Card -->
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 sm:p-7">
+      <div class="flex items-center justify-between mb-3">
+        <label for="prompt-input" class="text-sm font-bold text-slate-900 tracking-wide uppercase flex items-center gap-2">
+          <svg class="w-4 h-4 text-indigo-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z"></path></svg>
+          Enter Prompt for Live Multi-LLM Evaluation
+        </label>
+        <span class="text-xs text-slate-500 font-medium">NLP/ML routing · Semantic scoring · Real-time SSE</span>
+      </div>
+      <div class="relative">
+        <textarea
+          id="prompt-input" rows="3"
+          class="w-full rounded-xl border border-slate-300 p-4 text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition resize-y text-sm font-medium shadow-inner"
+          placeholder="e.g. Compare PostgreSQL and SQLite for an MVP architecture with FastAPI. What are the key performance and scalability trade-offs?"
+        ></textarea>
+      </div>
+      <div class="mt-3 flex flex-wrap items-center gap-2">
+        <span class="text-xs text-slate-500 font-semibold mr-1">Sample prompts:</span>
+        <button onclick="setPrompt(this.innerText)" class="text-xs bg-slate-100 hover:bg-indigo-100 text-slate-700 px-3 py-1 rounded-full font-medium transition">What is the capital of France?</button>
+        <button onclick="setPrompt(this.innerText)" class="text-xs bg-slate-100 hover:bg-indigo-100 text-slate-700 px-3 py-1 rounded-full font-medium transition">Compare PostgreSQL vs SQLite for MVP</button>
+        <button onclick="setPrompt(this.innerText)" class="text-xs bg-slate-100 hover:bg-indigo-100 text-slate-700 px-3 py-1 rounded-full font-medium transition">Write a Python Fibonacci function with memoization and analyze complexity</button>
+        <button onclick="setPrompt(this.innerText)" class="text-xs bg-slate-100 hover:bg-indigo-100 text-slate-700 px-3 py-1 rounded-full font-medium transition">Design a scalable microservices architecture with event queues and caching</button>
+      </div>
+      <div class="mt-5 flex flex-col sm:flex-row items-center justify-between gap-4 pt-4 border-t border-slate-100">
+        <div id="status-container" class="text-xs font-medium text-slate-500 flex items-center gap-2">
+          <span>Ready to execute real-time streaming evaluation across 3 LLMs.</span>
+        </div>
+        <button
+          id="btn-run" onclick="runStreamingQuery()"
+          class="w-full sm:w-auto px-7 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm shadow-md shadow-indigo-200 transition flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          <span id="btn-icon">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+          </span>
+          <span id="btn-text">Run Live Multi-LLM Evaluation</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Query Analysis & Adaptive Routing Banner -->
+    <div id="analysis-banner" class="hidden slide-down">
+      <div class="bg-gradient-to-r from-indigo-50 via-violet-50 to-purple-50 border border-indigo-200 rounded-2xl p-5 shadow-sm">
+        <div class="flex items-center flex-wrap gap-2 mb-3">
+          <div class="w-7 h-7 rounded-lg bg-indigo-600 text-white flex items-center justify-center text-sm">🧠</div>
+          <h3 class="text-sm font-bold text-indigo-900 uppercase tracking-wide">NLP Query Analysis &amp; Adaptive Routing</h3>
+          <span class="text-xs text-indigo-500 font-medium">(all-MiniLM-L6-v2)</span>
+          <span id="analysis-ml-badge" class="hidden px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">🤖 Scikit-learn ML Predicted</span>
+        </div>
+        <div id="adaptive-single-banner" class="hidden mb-3 px-4 py-2.5 rounded-xl bg-amber-100 border border-amber-300 text-amber-950 text-xs sm:text-sm font-bold flex items-center gap-2"></div>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div class="bg-white rounded-xl border border-indigo-100 p-3 text-center">
+            <div class="text-xs text-slate-500 font-semibold uppercase tracking-wider mb-1">Intent</div>
+            <div id="analysis-intent" class="text-base font-black text-indigo-700">—</div>
+          </div>
+          <div class="bg-white rounded-xl border border-indigo-100 p-3 text-center">
+            <div class="text-xs text-slate-500 font-semibold uppercase tracking-wider mb-1">Complexity</div>
+            <div id="analysis-complexity" class="text-base font-black">—</div>
+          </div>
+          <div class="bg-white rounded-xl border border-indigo-100 p-3 text-center">
+            <div class="text-xs text-slate-500 font-semibold uppercase tracking-wider mb-1">Routing Mode</div>
+            <div id="analysis-routing" class="text-sm font-bold">—</div>
+          </div>
+          <div class="bg-white rounded-xl border border-indigo-100 p-3 text-center">
+            <div class="text-xs text-slate-500 font-semibold uppercase tracking-wider mb-1">Active Models</div>
+            <div id="analysis-models" class="text-xs font-bold text-slate-700">—</div>
+          </div>
+        </div>
+        <div id="analysis-reason" class="mt-3 text-xs text-indigo-800 bg-indigo-100/70 rounded-xl px-4 py-2.5 leading-relaxed border border-indigo-200/60">
+          Analyzing prompt intent and complexity...
+        </div>
+      </div>
+    </div>
+
+    <!-- Final Selected Answer Card (Top Winner) -->
+    <div id="winner-section" class="hidden transition-all duration-500">
+      <div class="bg-gradient-to-br from-amber-500/10 via-amber-500/5 to-transparent border-2 border-amber-400 rounded-2xl shadow-md shadow-amber-500/10 p-6 sm:p-7 relative overflow-hidden">
+        <div class="absolute -right-8 -top-8 w-36 h-36 bg-amber-400/20 rounded-full blur-2xl pointer-events-none"></div>
+        <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-amber-200/80">
+          <div class="flex items-center gap-3">
+            <div class="w-12 h-12 rounded-xl bg-amber-500 text-white flex items-center justify-center font-bold text-2xl shadow-md shadow-amber-200">🏆</div>
+            <div>
+              <div class="flex items-center gap-2">
+                <span class="text-xs font-bold uppercase tracking-wider text-amber-900 bg-amber-100 px-2.5 py-0.5 rounded-full border border-amber-300">Winning Response Selected</span>
+                <span id="winner-latency" class="text-xs font-semibold text-slate-600 bg-white/90 px-2.5 py-0.5 rounded-full border border-slate-200"></span>
+              </div>
+              <h2 id="winner-title" class="text-xl font-extrabold text-slate-900 mt-0.5">Model Name</h2>
+            </div>
+          </div>
+          <div class="flex items-center gap-3">
+            <div class="text-right">
+              <div class="text-xs text-slate-500 font-semibold uppercase tracking-wider">Evaluation Score</div>
+              <div id="winner-score" class="text-2xl sm:text-3xl font-black text-amber-600">0.0 / 10</div>
+            </div>
+          </div>
+        </div>
+        <div class="mt-4 p-4 rounded-xl bg-amber-100/80 border border-amber-300 text-amber-950 text-xs sm:text-sm leading-relaxed flex items-start gap-3">
+          <svg class="w-5 h-5 text-amber-700 shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+          <div><span class="font-bold">Selection Rationale:</span><span id="winner-reason" class="ml-1">Reason here.</span></div>
+        </div>
+        <div class="mt-5 bg-white rounded-xl border border-amber-200 p-5 shadow-sm">
+          <div class="flex items-center justify-between pb-3 mb-3 border-b border-slate-100">
+            <span class="text-xs font-bold uppercase tracking-wider text-slate-500">Selected Optimal Response Content</span>
+            <button onclick="copyToClipboard('winner-content-raw')" class="text-xs font-semibold text-indigo-600 hover:text-indigo-800 transition flex items-center gap-1">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"></path></svg>
+              <span>Copy Response</span>
+            </button>
+          </div>
+          <div id="winner-content" class="prose max-w-none text-sm text-slate-800 leading-relaxed overflow-x-auto"></div>
+          <textarea id="winner-content-raw" class="hidden"></textarea>
+        </div>
+
+        <!-- User Feedback Buttons -->
+        <div class="mt-4 pt-4 border-t border-amber-200/80 flex flex-wrap items-center justify-between gap-3">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="text-xs font-semibold text-slate-600 mr-1">Rate this response:</span>
+            <button id="btn-fb-up" onclick="submitFeedback(1)" class="px-3.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-emerald-50 hover:border-emerald-300 text-slate-700 text-xs font-semibold transition flex items-center gap-1.5">👍 Helpful</button>
+            <button id="btn-fb-down" onclick="submitFeedback(-1)" class="px-3.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-300 text-slate-700 text-xs font-semibold transition flex items-center gap-1.5">👎 Not Helpful</button>
+            <span id="feedback-status" class="text-xs font-semibold text-emerald-700 ml-2"></span>
+          </div>
+          <span class="text-[11px] text-slate-500">Feedback trains the Scikit-learn adaptive router</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Live 3-Column Comparison Grid -->
+    <div id="comparison-section" class="hidden space-y-4">
+      <div class="flex items-center justify-between">
+        <div>
+          <h2 class="text-lg font-bold text-slate-900">Live 3-Column Provider Comparison</h2>
+          <p class="text-xs text-slate-500 font-medium">Semantic relevance · Cross-model consensus · Real-time SSE streaming</p>
+        </div>
+        <span id="routing-pill" class="text-xs font-bold text-slate-600 bg-slate-200/80 px-3 py-1 rounded-full flex items-center gap-1.5">
+          <span class="w-2 h-2 rounded-full bg-emerald-500 animate-ping"></span> 3 Real Free LLMs
+        </span>
+      </div>
+      <div id="candidates-grid" class="grid grid-cols-1 lg:grid-cols-3 gap-6"></div>
+    </div>
+
+    <!-- Collapsible Query History -->
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+      <button onclick="toggleHistory()" class="w-full px-6 py-4 flex items-center justify-between bg-slate-50/70 hover:bg-slate-100/70 transition border-b border-slate-200">
+        <div class="flex items-center gap-2">
+          <svg class="w-4 h-4 text-slate-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+          <span class="text-sm font-bold text-slate-900">Recent Query History &amp; Evaluations</span>
+          <span id="history-count" class="text-xs bg-slate-200 text-slate-700 px-2 py-0.5 rounded-full font-semibold">0</span>
+        </div>
+        <div class="flex items-center gap-2 text-xs font-semibold text-indigo-600">
+          <span id="history-toggle-text">Show History</span>
+          <svg id="history-chevron" class="w-4 h-4 transform transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
+        </div>
+      </button>
+      <div id="history-panel" class="hidden p-6 divide-y divide-slate-100 max-h-[500px] overflow-y-auto">
+        <div id="history-list" class="space-y-4">
+          <p class="text-xs text-slate-400 italic">No historical queries loaded yet.</p>
+        </div>
+      </div>
+    </div>
+
+  </main>
+
+  <footer class="bg-white border-t border-slate-200 py-4 mt-auto">
+    <div class="max-w-7xl mx-auto px-4 text-center text-xs text-slate-500">
+      Adaptive Multi-LLM Evaluation System · FastAPI + SSE + Semantic Consensus + Scikit-learn Router + SQLite
+    </div>
+  </footer>
+
+  <script>
+    let historyData = [];
+    let modelTimers = {};
+    let modelStartTimes = {};
+    let currentQueryId = null;
+
+    const PROVIDER_CONFIG = [
+      { key: "gemini",     name: "Gemini",     defaultModel: "gemini-3.5-flash-lite / auto-fallback" },
+      { key: "groq",       name: "Groq",       defaultModel: "llama-3.3-70b / gpt-oss-120b" },
+      { key: "openrouter", name: "OpenRouter", defaultModel: "openrouter/free" }
+    ];
+
+    const COMPLEXITY_COLORS = {
+      low:    "bg-emerald-100 text-emerald-800 border border-emerald-300",
+      medium: "bg-amber-100 text-amber-800 border border-amber-300",
+      high:   "bg-rose-100 text-rose-800 border border-rose-300",
+    };
+    const INTENT_ICONS = { coding: "💻", reasoning: "🔍", factual: "📚", general: "💬" };
+
+    document.addEventListener("DOMContentLoaded", () => {
+      checkHealth();
+      loadAnalytics();
+      fetchHistory();
+    });
+
+    function setPrompt(text) {
+      document.getElementById("prompt-input").value = text;
+      document.getElementById("prompt-input").focus();
+    }
+
+    async function checkHealth() {
+      try {
+        const res = await fetch("/api/v1/health");
+        if (!res.ok) return;
+        const data = await res.json();
+        data.providers.forEach(p => {
+          const id = "badge-" + p.provider.toLowerCase();
+          const el = document.getElementById(id);
+          if (!el) return;
+          const dot = el.querySelector("span");
+          if (p.is_available) {
+            el.className = "px-2.5 py-1 rounded-full font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center gap-1.5";
+            if (dot) dot.className = "w-2 h-2 rounded-full bg-emerald-500 animate-pulse";
+          } else {
+            el.className = "px-2.5 py-1 rounded-full font-semibold bg-amber-50 text-amber-700 border border-amber-200 flex items-center gap-1.5";
+            el.title = "API key not set in .env";
+            if (dot) dot.className = "w-2 h-2 rounded-full bg-amber-500";
+          }
+        });
+      } catch (err) { console.warn("Health check error:", err); }
+    }
+
+    async function loadAnalytics() {
+      try {
+        const res = await fetch("/api/v1/analytics");
+        if (!res.ok) return;
+        const data = await res.json();
+
+        document.getElementById("lb-total-queries").innerText = `${data.total_queries} ${data.total_queries === 1 ? "query" : "queries"}`;
+        const mlBadge = document.getElementById("ml-router-badge");
+        if (data.ml_router_trained) {
+          mlBadge.className = "px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200";
+          mlBadge.innerText = `ML Router: Active (${data.ml_router_samples} samples)`;
+        } else {
+          mlBadge.className = "px-2.5 py-0.5 rounded-full text-xs font-semibold bg-violet-50 text-violet-700 border border-violet-200";
+          mlBadge.innerText = `ML Router: Untrained (need ${data.ml_router_min_samples}+ queries)`;
+        }
+
+        const grid = document.getElementById("leaderboard-grid");
+        const lb = data.leaderboard || [];
+        if (lb.length === 0) {
+          grid.innerHTML = `<div class="p-3 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-400 italic">No evaluation metrics recorded yet.</div>`;
+          return;
+        }
+
+        grid.innerHTML = lb.map((m, idx) => {
+          const isLeader = idx === 0 && m.total_wins > 0;
+          const borderCls = isLeader ? "border-amber-300 bg-amber-50/40" : "border-slate-200 bg-slate-50/50";
+          return `
+            <div class="p-3.5 rounded-xl border ${borderCls} flex flex-col gap-2">
+              <div class="flex items-center justify-between">
+                <span class="text-sm font-bold text-slate-900">${isLeader ? "🥇 " : ""}${escapeHtml(m.provider_name)}</span>
+                <span class="text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">${m.win_rate_pct.toFixed(1)}% win rate</span>
+              </div>
+              <div class="grid grid-cols-4 gap-2 text-[11px] text-slate-500">
+                <div>Wins<br><strong class="text-slate-800 text-xs">${m.total_wins}</strong></div>
+                <div>Avg Score<br><strong class="text-slate-800 text-xs">${m.avg_score.toFixed(2)}</strong></div>
+                <div>Latency<br><strong class="text-slate-800 text-xs">${Math.round(m.avg_latency_ms)}ms</strong></div>
+                <div>👍 Votes<br><strong class="text-slate-800 text-xs">${m.positive_feedback_count}</strong></div>
+              </div>
+            </div>
+          `;
+        }).join("");
+      } catch (err) { console.warn("Analytics load error:", err); }
+    }
+
+    async function trainRouter() {
+      const btn = document.getElementById("btn-train-router");
+      const msgEl = document.getElementById("router-train-msg");
+      btn.disabled = true;
+      btn.innerText = "⏳ Training...";
+      msgEl.classList.add("hidden");
+
+      try {
+        const res = await fetch("/api/v1/router/train", { method: "POST" });
+        const data = await res.json();
+        msgEl.classList.remove("hidden");
+        if (data.trained) {
+          msgEl.className = "mt-3 text-xs font-medium px-3 py-2 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200";
+          msgEl.innerText = `✅ ${data.message}`;
+        } else {
+          msgEl.className = "mt-3 text-xs font-medium px-3 py-2 rounded-lg bg-amber-50 text-amber-800 border border-amber-200";
+          msgEl.innerText = `ℹ️ ${data.message}`;
+        }
+        await loadAnalytics();
+      } catch (err) {
+        msgEl.classList.remove("hidden");
+        msgEl.className = "mt-3 text-xs font-medium px-3 py-2 rounded-lg bg-rose-50 text-rose-800 border border-rose-200";
+        msgEl.innerText = `❌ Training failed: ${err.message}`;
+      } finally {
+        btn.disabled = false;
+        btn.innerText = "🧠 Retrain Router";
+      }
+    }
+
+    function resetFeedbackButtons(rating = null) {
+      const upBtn = document.getElementById("btn-fb-up");
+      const downBtn = document.getElementById("btn-fb-down");
+      const statusEl = document.getElementById("feedback-status");
+      upBtn.className = rating === 1
+        ? "px-3.5 py-1.5 rounded-lg border border-emerald-400 bg-emerald-100 text-emerald-800 text-xs font-bold transition flex items-center gap-1.5"
+        : "px-3.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-emerald-50 hover:border-emerald-300 text-slate-700 text-xs font-semibold transition flex items-center gap-1.5";
+      downBtn.className = rating === -1
+        ? "px-3.5 py-1.5 rounded-lg border border-rose-400 bg-rose-100 text-rose-800 text-xs font-bold transition flex items-center gap-1.5"
+        : "px-3.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-300 text-slate-700 text-xs font-semibold transition flex items-center gap-1.5";
+      statusEl.innerText = rating === 1 ? "Marked as Helpful ✓" : (rating === -1 ? "Marked as Not Helpful" : "");
+    }
+
+    async function submitFeedback(rating) {
+      if (!currentQueryId) return;
+      try {
+        const res = await fetch(`/api/v1/queries/${currentQueryId}/feedback`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ rating }),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        resetFeedbackButtons(rating);
+        loadAnalytics();
+        fetchHistory();
+      } catch (err) {
+        document.getElementById("feedback-status").innerText = `Failed: ${err.message}`;
+      }
+    }
+
+    function initLiveGrid(routingMode, recommendedModels) {
+      const compSec = document.getElementById("comparison-section");
+      compSec.classList.remove("hidden");
+      const grid = document.getElementById("candidates-grid");
+      grid.innerHTML = "";
+
+      document.getElementById("winner-section").classList.add("hidden");
+
+      const isSingleMode = routingMode === "adaptive_single" || routingMode === "fast_single";
+      const selectedModelName = (recommendedModels && recommendedModels[0]) ? recommendedModels[0] : "Selected model";
+
+      const pill = document.getElementById("routing-pill");
+      if (isSingleMode) {
+        pill.innerHTML = `<span class="w-2 h-2 rounded-full bg-amber-500"></span> 🎯 Adaptive Single-Model (${escapeHtml(selectedModelName)})`;
+        pill.className = "text-xs font-bold text-amber-800 bg-amber-100 px-3 py-1 rounded-full flex items-center gap-1.5 border border-amber-300";
+      } else {
+        pill.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-500 animate-ping"></span> 🔀 Multi-LLM Eval (All 3)`;
+        pill.className = "text-xs font-bold text-emerald-800 bg-emerald-100 px-3 py-1 rounded-full flex items-center gap-1.5 border border-emerald-300";
+      }
+
+      PROVIDER_CONFIG.forEach(p => {
+        const pKey = p.key.toLowerCase();
+        modelStartTimes[pKey] = Date.now();
+        const isActive = !isSingleMode || (recommendedModels && recommendedModels.some(m => m.toLowerCase() === p.name.toLowerCase()));
+
+        const card = document.createElement("div");
+        card.id = `card-${pKey}`;
+        if (!isActive) {
+          card.className = "bg-slate-50/90 rounded-2xl border border-slate-200 card-skipped flex flex-col transition-all duration-300 shadow-xs overflow-hidden";
+          card.innerHTML = `
+            <div class="p-5 border-b border-slate-200/70 bg-slate-100/70 flex items-start justify-between">
+              <div>
+                <div class="flex items-center gap-2">
+                  <span class="text-xs font-bold uppercase tracking-wider text-slate-400">${p.name}</span>
+                </div>
+                <h3 class="text-base font-bold text-slate-500 mt-1">${p.name}</h3>
+                <p id="model-name-${pKey}" class="text-xs font-mono text-slate-400">${p.defaultModel}</p>
+              </div>
+              <span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-200/80 text-slate-600 border border-slate-300">⏭️ Skipped</span>
+            </div>
+            <div class="p-5 flex-1 flex items-center justify-center min-h-[200px]">
+              <div class="text-center space-y-2 max-w-xs">
+                <div class="text-3xl">⏭️</div>
+                <p id="skip-reason-${pKey}" class="text-xs sm:text-sm font-semibold text-slate-600 leading-relaxed">⏭️ Skipped — ${escapeHtml(selectedModelName)} selected as more accurate for this query type</p>
+                <p class="text-[11px] text-slate-400">Saved latency &amp; API call via adaptive routing</p>
+              </div>
+            </div>
+          `;
+        } else {
+          const cardBorder = isSingleMode
+            ? "border-2 border-indigo-400 ring-2 ring-indigo-400/20 shadow-md"
+            : "border border-slate-200 shadow-sm";
+          const optimalBadge = isSingleMode
+            ? `<span class="text-[11px] font-bold text-indigo-800 bg-indigo-100 px-2 py-0.5 rounded-full border border-indigo-300">⚡ Selected Optimal Model</span>`
+            : "";
+          card.className = `bg-white rounded-2xl ${cardBorder} flex flex-col transition-all duration-300 overflow-hidden`;
+          card.innerHTML = `
+            <div class="p-5 border-b border-slate-100 bg-slate-50/70 flex items-start justify-between">
+              <div>
+                <div class="flex items-center gap-2 flex-wrap">
+                  <span class="text-xs font-bold uppercase tracking-wider text-slate-400">${p.name}</span>
+                  ${optimalBadge}
+                  <span id="badge-winner-${pKey}" class="hidden text-xs font-bold text-amber-800 bg-amber-100 px-2 py-0.5 rounded-full border border-amber-300">WINNER 🏆</span>
+                </div>
+                <h3 class="text-base font-bold text-slate-900 mt-1">${p.name}</h3>
+                <p id="model-name-${pKey}" class="text-xs font-mono text-slate-500">${p.defaultModel}</p>
+              </div>
+              <div class="text-right">
+                <span id="status-badge-${pKey}" class="px-2.5 py-1 rounded-full text-xs font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200 flex items-center gap-1.5">
+                  <span class="w-2 h-2 rounded-full bg-indigo-500 animate-ping"></span>
+                  <span>⏳ Generating... <span id="timer-${pKey}">0ms</span></span>
+                </span>
+                <div id="score-display-${pKey}" class="hidden mt-1 text-lg font-black text-indigo-600">0.0 <span class="text-xs font-normal text-slate-400">/ 10</span></div>
+              </div>
+            </div>
+
+            <div id="status-notice-${pKey}" class="hidden px-5 py-2.5 text-xs bg-amber-50 border-b border-amber-200 text-amber-900 flex items-center gap-2">
+              <span class="animate-spin text-sm">🔄</span>
+              <span id="status-notice-text-${pKey}">Retrying...</span>
+            </div>
+
+            <div id="consensus-badge-${pKey}" class="hidden px-5 py-2 border-b border-slate-100 text-xs flex items-center gap-2">
+              <span id="consensus-icon-${pKey}">🤝</span>
+              <div>
+                <span class="font-semibold text-slate-700">Consensus: </span>
+                <span id="consensus-score-text-${pKey}" class="font-bold">—</span>
+                <span id="consensus-flag-${pKey}" class="ml-2 text-amber-700 italic"></span>
+              </div>
+            </div>
+
+            <div id="score-section-${pKey}" class="hidden p-5 space-y-3 bg-slate-50/50 border-b border-slate-100 text-xs transition-all duration-500">
+              <div>
+                <div class="flex justify-between font-semibold text-slate-600 mb-1"><span>Semantic Relevance</span><span id="score-rel-${pKey}">0.0 / 10</span></div>
+                <div class="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden"><div id="bar-rel-${pKey}" class="h-full bg-blue-500 rounded-full metric-bar" style="width:0%"></div></div>
+              </div>
+              <div>
+                <div class="flex justify-between font-semibold text-slate-600 mb-1"><span>Accuracy &amp; Confidence</span><span id="score-acc-${pKey}">0.0 / 10</span></div>
+                <div class="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden"><div id="bar-acc-${pKey}" class="h-full bg-emerald-500 rounded-full metric-bar" style="width:0%"></div></div>
+              </div>
+              <div>
+                <div class="flex justify-between font-semibold text-slate-600 mb-1"><span>Completeness</span><span id="score-comp-${pKey}">0.0 / 10</span></div>
+                <div class="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden"><div id="bar-comp-${pKey}" class="h-full bg-indigo-500 rounded-full metric-bar" style="width:0%"></div></div>
+              </div>
+              <div>
+                <div class="flex justify-between font-semibold text-slate-600 mb-1"><span>Clarity</span><span id="score-clar-${pKey}">0.0 / 10</span></div>
+                <div class="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden"><div id="bar-clar-${pKey}" class="h-full bg-violet-500 rounded-full metric-bar" style="width:0%"></div></div>
+              </div>
+            </div>
+
+            <div class="p-5 flex-1 flex flex-col justify-between min-h-[220px]">
+              <div id="response-content-${pKey}">
+                <div class="space-y-3 animate-pulse">
+                  <div class="h-4 bg-slate-200 rounded w-3/4"></div>
+                  <div class="h-4 bg-slate-200 rounded w-5/6"></div>
+                  <div class="h-4 bg-slate-200 rounded w-2/3"></div>
+                  <div class="h-4 bg-slate-100 rounded w-1/2"></div>
+                </div>
+                <p class="text-xs text-indigo-500 font-medium italic mt-4 flex items-center gap-1.5">
+                  <svg class="animate-spin h-3.5 w-3.5" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
+                  Streaming model response...
+                </p>
+              </div>
+              <div id="response-footer-${pKey}" class="hidden pt-4 mt-4 border-t border-slate-100 flex items-center justify-between text-xs">
+                <span id="word-count-${pKey}" class="text-slate-400 font-medium">0 words</span>
+                <button id="btn-copy-${pKey}" class="text-indigo-600 hover:text-indigo-800 font-semibold transition">Copy</button>
+              </div>
+            </div>
+          `;
+
+          if (modelTimers[pKey]) clearInterval(modelTimers[pKey]);
+          modelTimers[pKey] = setInterval(() => {
+            const timerEl = document.getElementById(`timer-${pKey}`);
+            if (timerEl) timerEl.innerText = `${Date.now() - modelStartTimes[pKey]}ms`;
+          }, 50);
+        }
+
+        document.getElementById("candidates-grid").appendChild(card);
+      });
+
+      compSec.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+
+    async function runStreamingQuery() {
+      const promptInput = document.getElementById("prompt-input");
+      const prompt = promptInput.value.trim();
+      if (!prompt) { alert("Please enter a prompt to evaluate."); promptInput.focus(); return; }
+
+      currentQueryId = null;
+      resetFeedbackButtons(null);
+      setRunButtonState(true);
+
+      const banner = document.getElementById("analysis-banner");
+      banner.classList.remove("hidden");
+      banner.classList.add("slide-down");
+      document.getElementById("analysis-ml-badge").classList.add("hidden");
+      document.getElementById("adaptive-single-banner").classList.add("hidden");
+      document.getElementById("analysis-intent").textContent = "Analyzing...";
+      document.getElementById("analysis-complexity").textContent = "...";
+      document.getElementById("analysis-routing").textContent = "...";
+      document.getElementById("analysis-models").textContent = "...";
+      document.getElementById("analysis-reason").textContent = "Running NLP query analysis (all-MiniLM-L6-v2)...";
+
+      let routingMode = null;
+      let recommendedModels = [];
+
+      try {
+        const response = await fetch("/api/v1/query/stream", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ prompt }),
+        });
+
+        if (!response.ok) throw new Error(`HTTP error ${response.status}`);
+
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder("utf-8");
+        let buffer = "";
+        let gridInitialized = false;
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split("\n\n");
+          buffer = lines.pop();
+
+          for (const chunk of lines) {
+            const trimmed = chunk.trim();
+            if (trimmed.startsWith("data: ")) {
+              try {
+                const event = JSON.parse(trimmed.replace(/^data:\s*/, ""));
+
+                if (event.event === "query_analyzed") {
+                  routingMode = event.routing_mode;
+                  recommendedModels = event.recommended_models || [];
+                  renderAnalysisBanner(event);
+                  if (!gridInitialized) {
+                    initLiveGrid(routingMode, recommendedModels);
+                    gridInitialized = true;
+                  }
+                } else {
+                  if (!gridInitialized) {
+                    initLiveGrid(routingMode, recommendedModels);
+                    gridInitialized = true;
+                  }
+                  handleStreamEvent(event);
+                }
+              } catch (e) {
+                console.warn("Failed to parse SSE event:", e);
+              }
+            }
+          }
+        }
+      } catch (err) {
+        console.error("Streaming evaluation error:", err);
+        alert("Streaming Error: " + err.message);
+      } finally {
+        setRunButtonState(false);
+        loadAnalytics();
+      }
+    }
+
+    function renderAnalysisBanner(event) {
+      const intentIcon = INTENT_ICONS[event.intent] || "💬";
+      document.getElementById("analysis-intent").textContent = `${intentIcon} ${event.intent}`;
+      document.getElementById("analysis-intent").className = "text-base font-black text-indigo-700 capitalize";
+
+      const complexityEl = document.getElementById("analysis-complexity");
+      complexityEl.textContent = event.complexity;
+      complexityEl.className = `text-base font-black px-2 py-0.5 rounded-lg inline-block ${COMPLEXITY_COLORS[event.complexity] || "bg-slate-100 text-slate-700"}`;
+
+      const routingEl = document.getElementById("analysis-routing");
+      const adaptiveBanner = document.getElementById("adaptive-single-banner");
+      const selectedModel = (event.recommended_models && event.recommended_models[0]) ? event.recommended_models[0] : "Selected Model";
+      if (event.routing_mode === "adaptive_single" || event.routing_mode === "fast_single") {
+        routingEl.textContent = "🎯 Adaptive Single";
+        routingEl.className = "text-sm font-bold text-amber-800";
+        adaptiveBanner.classList.remove("hidden");
+        adaptiveBanner.innerText = `🎯 Adaptive Single-Model Routing: Selected ${selectedModel} (${event.reason || "Optimal match"})`;
+      } else {
+        routingEl.textContent = "🔀 Multi-LLM";
+        routingEl.className = "text-sm font-bold text-emerald-700";
+        adaptiveBanner.classList.add("hidden");
+      }
+
+      const mlBadge = document.getElementById("analysis-ml-badge");
+      if (event.ml_routed) {
+        mlBadge.classList.remove("hidden");
+      } else {
+        mlBadge.classList.add("hidden");
+      }
+
+      const models = (event.recommended_models || []).join(", ") || "All 3";
+      document.getElementById("analysis-models").textContent = models;
+      document.getElementById("analysis-reason").textContent = event.reason || "";
+    }
+
+    function handleStreamEvent(event) {
+      if (event.event === "model_status") {
+        const pKey = event.provider.toLowerCase();
+        const noticeEl = document.getElementById(`status-notice-${pKey}`);
+        const badge = document.getElementById(`status-badge-${pKey}`);
+
+        if (event.status === "retrying" && noticeEl) {
+          noticeEl.classList.remove("hidden");
+          const noticeText = document.getElementById(`status-notice-text-${pKey}`);
+          if (noticeText) noticeText.innerText = event.message;
+          if (badge) {
+            badge.className = "px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-100 text-amber-800 border border-amber-300 animate-pulse flex items-center gap-1.5";
+            badge.innerHTML = `<span>🔄 Retrying...</span>`;
+          }
+        }
+
+      } else if (event.event === "model_skipped") {
+        const pKey = event.provider.toLowerCase();
+        const modelEl = document.getElementById(`model-name-${pKey}`);
+        if (modelEl) modelEl.innerText = event.model;
+        const skipReasonEl = document.getElementById(`skip-reason-${pKey}`);
+        if (skipReasonEl && event.message) skipReasonEl.innerText = event.message;
+
+      } else if (event.event === "model_done") {
+        const pKey = event.provider.toLowerCase();
+        if (modelTimers[pKey]) { clearInterval(modelTimers[pKey]); delete modelTimers[pKey]; }
+
+        const noticeEl = document.getElementById(`status-notice-${pKey}`);
+        if (noticeEl) noticeEl.classList.add("hidden");
+
+        const modelEl = document.getElementById(`model-name-${pKey}`);
+        if (modelEl) modelEl.innerText = event.model;
+
+        const badge = document.getElementById(`status-badge-${pKey}`);
+        if (badge) {
+          if (event.success) {
+            badge.className = "px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-300 flex items-center gap-1";
+            badge.innerHTML = `<span>✅ Done (${Math.round(event.latency_ms)}ms)</span>`;
+          } else {
+            badge.className = "px-2.5 py-1 rounded-full text-xs font-semibold bg-rose-100 text-rose-800 border border-rose-300 flex items-center gap-1";
+            badge.innerHTML = `<span>❌ Error / Notice</span>`;
+          }
+        }
+
+        const respContainer = document.getElementById(`response-content-${pKey}`);
+        if (respContainer) {
+          respContainer.innerHTML = `
+            <div class="prose max-w-none text-xs text-slate-700 leading-relaxed max-h-72 overflow-y-auto pr-1">
+              ${marked.parse(event.response || "")}
+            </div>
+          `;
+        }
+
+        const footer = document.getElementById(`response-footer-${pKey}`);
+        const wordCount = document.getElementById(`word-count-${pKey}`);
+        const btnCopy = document.getElementById(`btn-copy-${pKey}`);
+        if (footer && wordCount && btnCopy) {
+          footer.classList.remove("hidden");
+          wordCount.innerText = `${(event.response || "").trim().split(/\s+/).length} words`;
+          btnCopy.onclick = () => copyText(btnCopy, event.response);
+        }
+
+      } else if (event.event === "evaluation_done") {
+        renderEvaluationDone(event);
+        fetchHistory();
+      }
+    }
+
+    function renderEvaluationDone(event) {
+      currentQueryId = event.query_id || null;
+      resetFeedbackButtons(event.user_rating || null);
+
+      const winnerSec = document.getElementById("winner-section");
+      winnerSec.classList.remove("hidden");
+
+      document.getElementById("winner-title").innerText = `${event.winning_provider} (${event.winning_model})`;
+      document.getElementById("winner-reason").innerText = event.selection_reason;
+      document.getElementById("winner-score").innerText = `${event.winner.total_score.toFixed(2)} / 10`;
+      document.getElementById("winner-latency").innerText = `⚡ ${event.winner.latency_ms.toFixed(0)} ms`;
+      document.getElementById("winner-content-raw").value = event.final_response;
+      document.getElementById("winner-content").innerHTML = marked.parse(event.final_response || "");
+
+      (event.candidates || []).forEach(cand => {
+        const pKey = cand.provider_name.toLowerCase();
+        const card = document.getElementById(`card-${pKey}`);
+        if (!card) return;
+
+        const scoreSection = document.getElementById(`score-section-${pKey}`);
+        const scoreDisplay = document.getElementById(`score-display-${pKey}`);
+        const badgeWinner = document.getElementById(`badge-winner-${pKey}`);
+        const consensusBadge = document.getElementById(`consensus-badge-${pKey}`);
+
+        if (scoreDisplay) {
+          scoreDisplay.classList.remove("hidden");
+          scoreDisplay.innerHTML = `${cand.scores.total_score.toFixed(1)} <span class="text-xs font-normal text-slate-400">/ 10</span>`;
+        }
+
+        if (scoreSection) {
+          scoreSection.classList.remove("hidden");
+          document.getElementById(`score-rel-${pKey}`).innerText = `${cand.scores.relevance.score.toFixed(1)} / 10`;
+          document.getElementById(`bar-rel-${pKey}`).style.width = `${cand.scores.relevance.score * 10}%`;
+          document.getElementById(`score-acc-${pKey}`).innerText = `${cand.scores.accuracy_confidence.score.toFixed(1)} / 10`;
+          document.getElementById(`bar-acc-${pKey}`).style.width = `${cand.scores.accuracy_confidence.score * 10}%`;
+          document.getElementById(`score-comp-${pKey}`).innerText = `${cand.scores.completeness.score.toFixed(1)} / 10`;
+          document.getElementById(`bar-comp-${pKey}`).style.width = `${cand.scores.completeness.score * 10}%`;
+          document.getElementById(`score-clar-${pKey}`).innerText = `${cand.scores.clarity.score.toFixed(1)} / 10`;
+          document.getElementById(`bar-clar-${pKey}`).style.width = `${cand.scores.clarity.score * 10}%`;
+        }
+
+        const evalInfo = (event.evaluations || {})[cand.provider_name];
+        if (consensusBadge && evalInfo) {
+          const consScore = evalInfo.consensus_score;
+          const verFlag = evalInfo.verification_flag;
+          const consPct = consScore != null ? `${consScore.toFixed(1)} / 10` : "—";
+          const icon = !verFlag ? "✅" : verFlag.startsWith("Low") ? "⚠️" : "🤝";
+          const iconEl = document.getElementById(`consensus-icon-${pKey}`);
+          const scoreEl = document.getElementById(`consensus-score-text-${pKey}`);
+          const flagEl = document.getElementById(`consensus-flag-${pKey}`);
+          if (iconEl) iconEl.textContent = icon;
+          if (scoreEl) scoreEl.textContent = consPct;
+          if (flagEl) flagEl.textContent = verFlag || "Strong consensus";
+          consensusBadge.classList.remove("hidden");
+          if (verFlag && verFlag.startsWith("Low")) {
+            consensusBadge.className = "px-5 py-2 border-b border-amber-200 bg-amber-50 text-xs flex items-center gap-2";
+          } else {
+            consensusBadge.className = "px-5 py-2 border-b border-emerald-100 bg-emerald-50 text-xs flex items-center gap-2";
+          }
+        }
+
+        if (cand.is_winner && card && badgeWinner) {
+          card.className = "bg-white rounded-2xl border-2 border-amber-400 ring-4 ring-amber-400/20 shadow-xl shadow-amber-100/50 flex flex-col transition-all duration-500 overflow-hidden card-winner-glow";
+          badgeWinner.classList.remove("hidden");
+        }
+      });
+
+      winnerSec.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+
+    function setRunButtonState(isRunning) {
+      const btn = document.getElementById("btn-run");
+      const btnText = document.getElementById("btn-text");
+      const btnIcon = document.getElementById("btn-icon");
+      const statusCont = document.getElementById("status-container");
+
+      if (isRunning) {
+        btn.disabled = true;
+        btnText.innerText = "Analyzing & Streaming Evaluation...";
+        btnIcon.innerHTML = `<svg class="animate-spin -ml-1 mr-2 h-4 w-4 text-white" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>`;
+        statusCont.innerHTML = `<span class="inline-block w-2 h-2 rounded-full bg-indigo-500 animate-ping"></span><span class="text-indigo-600 font-semibold">NLP/ML routing → SSE streaming → Semantic consensus scoring...</span>`;
+      } else {
+        btn.disabled = false;
+        btnText.innerText = "Run Live Multi-LLM Evaluation";
+        btnIcon.innerHTML = `<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>`;
+        statusCont.innerHTML = `<span class="text-emerald-600 font-semibold">✓ Evaluation complete. Semantic scores &amp; consensus displayed.</span>`;
+      }
+    }
+
+    async function fetchHistory() {
+      try {
+        const res = await fetch("/api/v1/history?limit=15&offset=0");
+        if (!res.ok) return;
+        const data = await res.json();
+        historyData = data.items;
+        document.getElementById("history-count").innerText = data.total;
+
+        const listEl = document.getElementById("history-list");
+        if (data.items.length === 0) {
+          listEl.innerHTML = `<p class="text-xs text-slate-400 italic">No historical queries yet.</p>`;
+          return;
+        }
+
+        listEl.innerHTML = "";
+        data.items.forEach((item, idx) => {
+          const itemEl = document.createElement("div");
+          itemEl.className = "p-4 rounded-xl border border-slate-200 bg-white hover:border-indigo-300 transition flex flex-col sm:flex-row sm:items-center justify-between gap-3";
+          const dateStr = new Date(item.created_at).toLocaleString();
+          const intentBadge = item.query_analysis
+            ? `<span class="text-[10px] font-bold bg-indigo-100 text-indigo-700 px-2 py-0.5 rounded-full border border-indigo-200 mr-1">${INTENT_ICONS[item.query_analysis.intent] || ""} ${item.query_analysis.intent}</span>`
+            : "";
+          const fbBadge = item.user_rating === 1
+            ? `<span class="text-[10px] font-bold bg-emerald-100 text-emerald-700 px-2 py-0.5 rounded-full border border-emerald-200">👍 Helpful</span>`
+            : (item.user_rating === -1 ? `<span class="text-[10px] font-bold bg-rose-100 text-rose-700 px-2 py-0.5 rounded-full border border-rose-200">👎 Not Helpful</span>` : "");
+          itemEl.innerHTML = `
+            <div class="space-y-1 max-w-2xl">
+              <div class="flex items-center gap-2 flex-wrap">
+                ${intentBadge}
+                <span class="text-[11px] font-bold uppercase tracking-wider text-amber-800 bg-amber-100 px-2 py-0.5 rounded-full border border-amber-300">Winner: ${item.winning_provider}</span>
+                ${fbBadge}
+                <span class="text-xs text-slate-400">${dateStr}</span>
+              </div>
+              <p class="text-xs sm:text-sm font-semibold text-slate-800 truncate" title="${escapeQuotes(item.prompt)}">"${escapeHtml(item.prompt)}"</p>
+              <p class="text-xs text-slate-500 line-clamp-1 italic">${escapeHtml(item.selection_reason)}</p>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <button onclick="loadHistoryItem(${idx})" class="text-xs font-semibold px-3 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 transition">Inspect Result</button>
+            </div>
+          `;
+          listEl.appendChild(itemEl);
+        });
+      } catch (err) { console.warn("Failed to fetch query history:", err); }
+    }
+
+    function loadHistoryItem(index) {
+      if (!historyData[index]) return;
+      const item = historyData[index];
+      document.getElementById("prompt-input").value = item.prompt;
+
+      const routingMode = item.query_analysis ? item.query_analysis.routing_mode : null;
+      const recommendedModels = item.query_analysis ? item.query_analysis.recommended_models : [];
+
+      if (item.query_analysis) {
+        document.getElementById("analysis-banner").classList.remove("hidden");
+        renderAnalysisBanner({
+          intent: item.query_analysis.intent, complexity: item.query_analysis.complexity,
+          routing_mode: item.query_analysis.routing_mode, recommended_models: item.query_analysis.recommended_models,
+          reason: item.query_analysis.reason, ml_routed: item.query_analysis.ml_routed,
+        });
+      }
+
+      initLiveGrid(routingMode, recommendedModels);
+
+      const winnerCand = item.candidates.find(c => c.is_winner) || item.candidates[0] || { scores: { total_score: 0 }, latency_ms: 0 };
+      const evalEvent = {
+        event: "evaluation_done",
+        query_id: item.query_id,
+        user_rating: item.user_rating,
+        winning_provider: item.winning_provider, winning_model: item.winning_model,
+        final_response: item.best_response, selection_reason: item.selection_reason,
+        winner: {
+          provider: item.winning_provider, model: item.winning_model,
+          total_score: winnerCand.scores.total_score,
+          latency_ms: winnerCand.latency_ms,
+        },
+        candidates: item.candidates,
+        evaluations: Object.fromEntries(item.candidates.map(c => [
+          c.provider_name, {
+            model: c.model_name, scores: c.scores, is_winner: c.is_winner, latency_ms: c.latency_ms,
+            consensus_score: c.scores.accuracy_confidence.details.consensus_score,
+            verification_flag: c.scores.accuracy_confidence.details.verification_flag,
+          }
+        ])),
+      };
+
+      item.candidates.forEach(c => handleStreamEvent({
+        event: "model_done", provider: c.provider_name, model: c.model_name,
+        response: c.response_text, latency_ms: c.latency_ms, success: c.success, error: c.error_message,
+      }));
+      renderEvaluationDone(evalEvent);
+    }
+
+    function toggleHistory() {
+      const panel = document.getElementById("history-panel");
+      const chevron = document.getElementById("history-chevron");
+      const text = document.getElementById("history-toggle-text");
+      if (panel.classList.contains("hidden")) {
+        panel.classList.remove("hidden"); chevron.classList.add("rotate-180"); text.innerText = "Hide History";
+      } else {
+        panel.classList.add("hidden"); chevron.classList.remove("rotate-180"); text.innerText = "Show History";
+      }
+    }
+
+    function copyToClipboard(id) {
+      navigator.clipboard.writeText(document.getElementById(id).value).then(() => alert("Copied to clipboard!"));
+    }
+
+    function copyText(btn, text) {
+      navigator.clipboard.writeText(text).then(() => {
+        const orig = btn.innerText;
+        btn.innerText = "Copied!";
+        setTimeout(() => { btn.innerText = orig; }, 1500);
+      });
+    }
+
+    function escapeHtml(text) {
+      return (text || "").replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' })[m]);
+    }
+
+    function escapeQuotes(str) {
+      return (str || "").replace(/"/g, '&quot;').replace(/'/g, "\\'").replace(/\n/g, ' ');
+    }
+  </script>
 </body>
 </html>

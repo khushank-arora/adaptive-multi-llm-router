@@ -1,5 +1,5 @@
-"""Pydantic schemas for query execution, evaluation breakdowns, routing analysis, history,
-RAG retrieval, and cache hits — Phase 3 additions.
+"""Pydantic schemas for query execution, evaluation breakdowns, routing analysis,
+user feedback, live analytics, and adaptive ML router training.
 """
 
 from typing import List, Optional, Dict, Any, Literal
@@ -10,10 +10,6 @@ from pydantic import BaseModel, Field
 class QueryRequest(BaseModel):
     """Incoming user query payload."""
     prompt: str = Field(..., min_length=1, description="The user prompt or query to run across LLMs.")
-    include_mock: Optional[bool] = Field(
-        default=None,
-        description="Deprecated - mock providers removed in favor of 3 real free providers.",
-    )
     temperature: Optional[float] = Field(
         default=0.7, ge=0.0, le=2.0, description="Sampling temperature for supported LLMs.",
     )
@@ -52,52 +48,26 @@ class CandidateResponse(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# Phase 2: Query Analysis schemas
+# NLP Query Analysis & Adaptive Routing
 # ---------------------------------------------------------------------------
 
 class QueryAnalysisResult(BaseModel):
-    """Result from the NLP QueryAnalyzer service."""
+    """Result from the NLP QueryAnalyzer & Adaptive Router."""
     intent: Literal["coding", "reasoning", "factual", "general"]
     complexity: Literal["low", "medium", "high"]
-    routing_mode: Literal["fast_single", "multi_llm_eval"]
+    routing_mode: Literal["adaptive_single", "fast_single", "multi_llm_eval"]
     recommended_models: List[str]
     reason: str
     confidence: float = Field(default=0.0, ge=0.0, le=1.0)
+    ml_routed: bool = False
+    routing_source: Optional[str] = None
+    matched_similarity: Optional[float] = None
     keyword_signals: Dict[str, Any] = Field(default_factory=dict)
     semantic_complexity_scores: Dict[str, Any] = Field(default_factory=dict)
 
 
 # ---------------------------------------------------------------------------
-# Phase 3: RAG and Cache schemas
-# ---------------------------------------------------------------------------
-
-class RAGSource(BaseModel):
-    """A single retrieved document chunk from ChromaDB."""
-    chunk_id: str
-    doc_id: str
-    filename: str
-    text: str
-    similarity: float = Field(..., ge=0.0, le=1.0)
-    chunk_index: int
-
-
-class DocumentUploadResponse(BaseModel):
-    """Response after ingesting a document into ChromaDB."""
-    doc_id: Optional[str] = None
-    filename: str
-    chunks_stored: int
-    message: str
-    success: bool
-
-
-class DocumentListResponse(BaseModel):
-    """List of documents in the knowledge base."""
-    total: int
-    documents: List[Dict[str, Any]]
-
-
-# ---------------------------------------------------------------------------
-# Response schemas
+# Response & History schemas
 # ---------------------------------------------------------------------------
 
 class QueryResponse(BaseModel):
@@ -111,9 +81,7 @@ class QueryResponse(BaseModel):
     candidates: List[CandidateResponse]
     created_at: datetime
     query_analysis: Optional[QueryAnalysisResult] = None
-    # Phase 3
-    rag_sources: Optional[List[RAGSource]] = None
-    cache_hit: bool = False
+    user_rating: Optional[int] = None
 
 
 class HistoryItem(BaseModel):
@@ -127,10 +95,61 @@ class HistoryItem(BaseModel):
     candidates: List[CandidateResponse]
     created_at: datetime
     query_analysis: Optional[QueryAnalysisResult] = None
-    rag_sources: Optional[List[RAGSource]] = None
+    user_rating: Optional[int] = None
 
 
 class HistoryResponse(BaseModel):
-    """List response for historical query queries."""
+    """List response for historical queries."""
     total: int
     items: List[HistoryItem]
+
+
+# ---------------------------------------------------------------------------
+# User Feedback & Analytics schemas
+# ---------------------------------------------------------------------------
+
+class FeedbackRequest(BaseModel):
+    """User rating payload: 1 (Helpful) or -1 (Not Helpful)."""
+    rating: Literal[1, -1] = Field(..., description="1 for Helpful, -1 for Not Helpful.")
+
+
+class FeedbackResponse(BaseModel):
+    """Response confirming stored user feedback."""
+    query_id: str
+    user_rating: int
+    message: str
+
+
+class ModelLeaderboardItem(BaseModel):
+    """Aggregated performance stats for a single LLM provider."""
+    provider_name: str
+    total_wins: int
+    win_rate_pct: float
+    avg_score: float
+    avg_latency_ms: float
+    positive_feedback_count: int
+    total_evaluated: int
+
+
+class AnalyticsResponse(BaseModel):
+    """Overall system leaderboard, feedback metrics, and ML router state."""
+    total_queries: int
+    total_rated_queries: int
+    positive_feedback_total: int
+    negative_feedback_total: int
+    ml_router_trained: bool
+    ml_router_samples: int
+    ml_router_min_samples: int
+    leaderboard: List[ModelLeaderboardItem]
+
+
+class RouterTrainResponse(BaseModel):
+    """Result from POST /api/v1/router/train."""
+    success: bool
+    trained: bool
+    samples_used: int
+    min_samples_required: int
+    classes: List[str] = Field(default_factory=list)
+    training_accuracy: Optional[float] = None
+    model_path: Optional[str] = None
+    message: str

@@ -1,9 +1,8 @@
-"""API endpoint routes — Phase 3: adds document upload, cache management, and RAG-aware streaming."""
+"""API endpoint routes for query execution, SSE streaming, feedback, analytics, and ML router training."""
 
-import io
 import logging
 from typing import Dict, Any
-from fastapi import APIRouter, Depends, Query, UploadFile, File, HTTPException, status
+from fastapi import APIRouter, Depends, Query, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,20 +12,18 @@ from app.schemas.query_schema import (
     QueryRequest,
     QueryResponse,
     HistoryResponse,
-    DocumentUploadResponse,
-    DocumentListResponse,
+    FeedbackRequest,
+    FeedbackResponse,
+    AnalyticsResponse,
+    RouterTrainResponse,
 )
 from app.core.config import get_settings
-from app.services.cache_service import CacheService
-from app.services.rag_service import RAGService
+from app.services.ml_router import MLRouter
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Multi-LLM Query & Evaluation"])
 controller = QueryController()
 settings = get_settings()
-
-ALLOWED_EXTENSIONS = {".txt", ".md", ".pdf"}
-MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
 
 
 # ---------------------------------------------------------------------------
@@ -37,7 +34,7 @@ MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
     "/query",
     response_model=QueryResponse,
     status_code=status.HTTP_200_OK,
-    summary="Query multiple LLMs synchronously, evaluate heuristically, and persist best response",
+    summary="Query multiple LLMs synchronously, evaluate with semantic consensus, and persist best response",
 )
 async def query_pipeline(
     payload: QueryRequest,
@@ -49,10 +46,10 @@ async def query_pipeline(
 
 @router.post(
     "/query/stream",
-    summary="Real-time multi-LLM streaming evaluation via Server-Sent Events (SSE) — Phase 3: RAG + Cache",
+    summary="Real-time multi-LLM streaming evaluation via Server-Sent Events (SSE)",
 )
 async def query_pipeline_stream(payload: QueryRequest) -> StreamingResponse:
-    """Streams real-time model events including cache_hit, rag_retrieved, and evaluation_done via SSE."""
+    """Streams NLP routing analysis, model completions, and semantic evaluation results via SSE."""
     return StreamingResponse(
         controller.execute_query_stream(payload),
         media_type="text/event-stream",
@@ -65,7 +62,52 @@ async def query_pipeline_stream(payload: QueryRequest) -> StreamingResponse:
 
 
 # ---------------------------------------------------------------------------
-# History endpoint
+# User Feedback, Analytics & ML Router endpoints
+# ---------------------------------------------------------------------------
+
+@router.post(
+    "/queries/{query_id}/feedback",
+    response_model=FeedbackResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Submit user feedback rating (1 = Helpful, -1 = Not Helpful) for a query",
+)
+async def submit_feedback(
+    query_id: str,
+    payload: FeedbackRequest,
+    db: AsyncSession = Depends(get_db_session),
+) -> FeedbackResponse:
+    """Record user helpfulness feedback on a persisted query."""
+    return await controller.submit_feedback(query_id, payload.rating, db)
+
+
+@router.get(
+    "/analytics",
+    response_model=AnalyticsResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Live model performance leaderboard and ML router statistics",
+)
+async def get_analytics(
+    db: AsyncSession = Depends(get_db_session),
+) -> AnalyticsResponse:
+    """Returns per-model wins, win rate %, avg evaluation score, avg latency, and positive feedback count."""
+    return await controller.get_analytics(db)
+
+
+@router.post(
+    "/router/train",
+    response_model=RouterTrainResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Train Scikit-learn LogisticRegression adaptive router on historical SQLite queries",
+)
+async def train_ml_router(
+    db: AsyncSession = Depends(get_db_session),
+) -> RouterTrainResponse:
+    """Trains and saves the adaptive router to models/router_model.joblib (requires >= 10 historical queries)."""
+    return await controller.train_ml_router(db)
+
+
+# ---------------------------------------------------------------------------
+# History & Health endpoints
 # ---------------------------------------------------------------------------
 
 @router.get(
@@ -82,115 +124,26 @@ async def get_history(
     return await controller.get_history(db, limit=limit, offset=offset)
 
 
-# ---------------------------------------------------------------------------
-# Phase 3: Document / Knowledge Base endpoints
-# ---------------------------------------------------------------------------
-
-@router.post(
-    "/documents",
-    response_model=DocumentUploadResponse,
-    status_code=status.HTTP_200_OK,
-    summary="Upload a document (.txt, .md, .pdf) to the RAG knowledge base",
-    description=(
-        "Chunks the document, embeds each chunk with all-MiniLM-L6-v2, and stores vectors in ChromaDB. "
-        "Supported formats: .txt, .md, .pdf (text-based, not scanned images). Max 10 MB."
-    ),
-)
-async def upload_document(
-    file: UploadFile = File(..., description="Text, Markdown, or PDF file to ingest into ChromaDB."),
-) -> DocumentUploadResponse:
-    """Ingest a document into the RAG knowledge base."""
-    import os
-    ext = os.path.splitext(file.filename or "")[1].lower()
-    if ext not in ALLOWED_EXTENSIONS:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=f"Unsupported file type '{ext}'. Allowed: {', '.join(ALLOWED_EXTENSIONS)}",
-        )
-    content = await file.read()
-    if len(content) > MAX_UPLOAD_BYTES:
-        raise HTTPException(
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            detail=f"File too large ({len(content) // 1024}KB). Maximum is {MAX_UPLOAD_BYTES // 1024}KB.",
-        )
-    if not content.strip():
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Uploaded file is empty.")
-    try:
-        chunks_stored = await RAGService.ingest_document(
-            filename=file.filename or "document.txt",
-            content_bytes=content,
-            mime_type=file.content_type,
-        )
-        return DocumentUploadResponse(
-            filename=file.filename or "document.txt",
-            chunks_stored=chunks_stored,
-            message=f"Successfully ingested '{file.filename}' into {chunks_stored} chunks.",
-            success=True,
-        )
-    except Exception as e:
-        logger.error(f"Document ingestion error: {e}", exc_info=True)
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
-
-
-@router.get(
-    "/documents",
-    response_model=DocumentListResponse,
-    status_code=status.HTTP_200_OK,
-    summary="List all documents in the RAG knowledge base",
-)
-async def list_documents() -> DocumentListResponse:
-    docs = await RAGService.list_documents()
-    return DocumentListResponse(total=len(docs), documents=docs)
-
-
-@router.delete(
-    "/documents/{doc_id}",
-    status_code=status.HTTP_200_OK,
-    summary="Delete a document from the RAG knowledge base by doc_id",
-)
-async def delete_document(doc_id: str) -> Dict[str, Any]:
-    deleted = await RAGService.delete_document(doc_id)
-    if deleted:
-        return {"success": True, "message": f"Document {doc_id} deleted."}
-    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Document {doc_id} not found.")
-
-
-# ---------------------------------------------------------------------------
-# Phase 3: Cache management
-# ---------------------------------------------------------------------------
-
-@router.delete(
-    "/cache",
-    status_code=status.HTTP_200_OK,
-    summary="Clear the entire query result cache (Redis or in-memory)",
-)
-async def clear_cache() -> Dict[str, Any]:
-    removed = await CacheService.clear_all()
-    return {"success": True, "removed_entries": removed, "message": "Cache cleared."}
-
-
-# ---------------------------------------------------------------------------
-# Health check
-# ---------------------------------------------------------------------------
-
 @router.get(
     "/health",
     status_code=status.HTTP_200_OK,
-    summary="Service Health Check — Providers, Cache, RAG",
+    summary="Service Health Check — Providers, SQLite, and ML Router",
 )
 async def health_check() -> Dict[str, Any]:
     active_providers = [
         {"provider": p.provider_name, "model": p.model_name, "is_available": p.is_available()}
         for p in controller.llm_manager.providers.values()
     ]
-    cache_stats = await CacheService.stats()
-    rag_stats = await RAGService.stats()
+    ml_trained, ml_samples = MLRouter.get_status()
     return {
         "status": "healthy",
         "service": settings.PROJECT_NAME,
         "version": settings.VERSION,
         "database": settings.DATABASE_URL.split(":///")[0],
         "providers": active_providers,
-        "cache": cache_stats,
-        "rag": rag_stats,
+        "ml_router": {
+            "trained": ml_trained,
+            "samples": ml_samples,
+            "min_samples": MLRouter.MIN_SAMPLES,
+        },
     }

@@ -18,12 +18,14 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 
-# Local Databases & Vector Stores
+# Local Databases
 mvp_data.db
 *.db
 *.sqlite
 *.sqlite3
-chroma_db/
+
+# Trained ML Router Artifacts
+models/*.joblib
 
 # Logs & Temp
 *.log

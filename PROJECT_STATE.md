@@ -1,329 +1,171 @@
 # Project State: Adaptive Multi-LLM Evaluation & Intelligent Response Generation System
 
-## 1. System Overview & Architecture (Phase 3 — MVP 0.5.0)
+## 1. System Overview & Architecture (Demo-Ready — v1.0.0)
 
-The system dynamically queries 3 real, 100% free-tier LLM providers concurrently, checks a Redis/in-memory cache before making any LLM call, retrieves relevant context from a ChromaDB vector store (RAG), augments the prompt, streams responses in real-time via SSE, evaluates with semantic consensus scoring, selects the optimal response, and persists full audit logs in SQLite.
+The **Adaptive Multi-LLM Evaluation and Intelligent Response Generation System** is a lightweight, self-contained FastAPI backend and visual evaluation dashboard that runs locally with a single `uvicorn` command (no Docker, Kafka, Redis, or ChromaDB required). **Status: Demo-Ready.**
 
-### Architectural Pipeline Flow (Phase 3)
+### Architectural Pipeline Flow
 ```
 User / Client Request
         │
         ├────────────────────────────────────────────────────┐
         ▼                                                    ▼
 [Frontend Dashboard: GET /]                      [API Routes: app/api/routes.py]
-  • Single-page visual UI (static/index.html)      • POST /api/v1/query/stream (SSE streaming)
-  • Phase 3 UI:                                    • POST /api/v1/query        (Sync evaluation)
-    - Knowledge Base Upload panel (drag & drop)    • GET  /api/v1/history      (Audit trail)
-    - Cache Hit banner (⚡ Instant Response)        • GET  /api/v1/health       (Providers+Cache+RAG)
-    - RAG Retrieved banner with source preview     • POST /api/v1/documents    (Document upload)
-    - NLP Routing banner                           • GET  /api/v1/documents    (List knowledge base)
-    - Skipped columns / consensus badges           • DELETE /api/v1/documents/{doc_id}
-    - 3-column live model grid                     • DELETE /api/v1/cache      (Clear cache)
-    - Winner card with RAG augmented badge         • GET  /                    (Dashboard)
-    - Collapsible history
+  • Light Tailwind UI (static/index.html)          • POST /api/v1/query/stream         (SSE streaming)
+  • Sample Prompt Suggestion Chips                 • POST /api/v1/query                (Sync evaluation)
+  • Model Performance Leaderboard Bar              • POST /api/v1/queries/{id}/feedback (👍/👎 rating)
+  • Retrain ML Router button                       • GET  /api/v1/analytics            (Leaderboard)
+  • NLP/ML Routing Banner                          • POST /api/v1/router/train         (Train ML router)
+  • Non-blocking 3-column live grid                • GET  /api/v1/history              (Audit trail)
+  • Winner card + 👍/👎 Feedback buttons           • GET  /api/v1/health               (Health & ML status)
+  • Collapsible Query History                      • GET  /                            (Dashboard)
         │
         ▼
-[Cache Service: app/services/cache_service.py]     ← NEW (Phase 3)
-  • Redis asyncio client (graceful fallback to in-memory LRU dict)
-  • Exact cache key: SHA-256(lowercase normalised prompt)
-  • TTL: REDIS_CACHE_TTL_SECONDS (default 3600s)
-  • On HIT → emit {"event": "cache_hit", ...} and return instantly
-  • On MISS → continue pipeline
-        │
-        ▼
-[Query Analyzer: app/services/query_analyzer.py]   (Phase 2)
-  • all-MiniLM-L6-v2 singleton
-  • Intent: coding | reasoning | factual | general
-  • Complexity: low | medium | high
-  • Routing: fast_single → Groq only | multi_llm_eval → all 3 providers
-  • Emits: {"event": "query_analyzed", ...}
-        │
-        ▼
-[RAG Service: app/services/rag_service.py]         ← NEW (Phase 3)
-  • ChromaDB PersistentClient at ./chroma_db
-  • Reuses all-MiniLM-L6-v2 embeddings (shared singleton)
-  • RecursiveCharacterTextSplitter (512 tokens, 64 overlap)
-  • Retrieves top-k chunks with cosine similarity > RAG_SIMILARITY_THRESHOLD (0.35)
-  • Augments prompt: prepends retrieved context blocks
-  • Emits: {"event": "rag_retrieved", "sources": [...]}
-  • Documents: ingest_document, list_documents, delete_document, stats
+[Query Analyzer & ML Router]
+  • app/services/query_analyzer.py + app/services/ml_router.py
+  • all-MiniLM-L6-v2 singleton (CPU)
+  • Intent Detection: coding | reasoning | factual | general
+  • Complexity Scoring: low | medium | high (structural + semantic anchors)
+  • Routing Decision (Problem difficulty & intent take precedence over prompt length):
+      a) Historical Semantic Match: If prompt cosine similarity >= 0.88 vs past SQLite evaluated query
+         with clear winner or user_rating == 1 -> routing_mode = 'adaptive_single' (routes directly)
+      b) Moderate / Difficult Queries Checked FIRST ('multi_llm_eval'): Algorithmic/coding/reasoning
+         triggers ("solve", "leetcode", "backtracking", "dp", "design", "compare", etc.) OR MiniLM
+         similarity closer to complex/coding anchors than simple factual anchors -> complexity = 'medium'/'high',
+         routing_mode = 'multi_llm_eval' (all 3 models), regardless of prompt length.
+      c) Easy Factual / General Fast-Path ('fast_single'): Only when zero coding/reasoning signals exist
+         AND embedding aligns closer to simple factual/definitional anchors -> complexity = 'low',
+         routing_mode = 'fast_single'. Selects MLRouter prediction (if trained) else Groq else Gemini.
+  • Emits SSE: {"event": "query_analyzed", ...}
         │
         ▼
 [Controller Layer: app/controllers/query_controller.py]
-  • execute_query_stream() (SSE):
-      1. cache check → cache_hit SSE (early return)
-      2. query_analyzed SSE
-      3. RAG retrieval → rag_retrieved SSE
-      4. Prompt augmentation (if RAG chunks found)
-      5. Fan-out asyncio.Queue workers per active provider
-      6. model_status / model_done SSE events
-      7. evaluate_and_rank_async (Phase 2 semantic evaluator)
-      8. evaluation_done SSE with rag_sources, rag_augmented flag
-      9. SQLite persistence + cache write (non-blocking asyncio.create_task)
-  • execute_query() (sync): same pipeline, no SSE
+  • Concurrent fan-out via asyncio.Queue + asyncio.create_task
+  • Yields model_skipped for bypassed providers in fast_single mode
+  • Yields model_status (generating / retrying fallback) & model_done per provider
         │
         ├────────────────────────────────────────────────────┐
         ▼                                                    ▼
 [LLM Services: app/services/llm_service.py]      [Evaluator: app/services/evaluator_service.py]
-  • Gemini (google-genai, fallback chain)           • evaluate_and_rank_async (semantic)
-  • Groq (httpx native, model fallback)             • evaluate_and_rank (legacy sync)
-  • OpenRouter (httpx native)                       • 4-metric heuristic + consensus scoring
-        │                                                    │
+  • Gemini (google-genai, 503/429 fallback chain)   • evaluate_and_rank_async (semantic + consensus)
+  • Groq (native httpx REST)                        • evaluate_and_rank (legacy sync)
+  • OpenRouter (native httpx REST)                  • 4 metrics: Relevance, Accuracy, Completeness, Clarity
+        │                                           • Cross-model pairwise cosine consensus + OUTLIER flag
         └────────────────────────┬───────────────────────────┘
                                  │
                                  ▼
-              [Storage Layer]
-               SQLite (aiosqlite) ← app/models/database.py
-               ChromaDB (./chroma_db) ← app/services/rag_service.py
-               Redis / In-Memory Cache ← app/services/cache_service.py
+              [Single Storage Layer: SQLite + Joblib]
+               • SQLite via aiosqlite (mvp_data.db) ← app/models/database.py
+               • Trained Scikit-learn model (models/router_model.joblib)
 ```
 
 ---
 
-## 2. Current Scope (Phase 3 — MVP 0.5.0 — COMPLETE ✅)
+## 2. Active Stack & Core Capabilities
 
-### Phase 1 (MVP 0.1–0.3) & Phase 2 (MVP 0.4.0) — see history below
-All Phase 1 and Phase 2 features remain fully intact and backward-compatible.
-
-### Phase 3 New Features
-
-#### 3.1 Redis Semantic Cache (`app/services/cache_service.py`)
-- **Backend**: `redis.asyncio` with auto-connection on first use; falls back to in-process LRU dict (256 entries) if Redis is unavailable — **app never fails without Redis**.
-- **Cache key**: `SHA-256(lowercase normalised prompt)` with prefix `llm_eval:`.
-- **TTL**: `REDIS_CACHE_TTL_SECONDS` (default 3600s).
-- **Cache hit**: controller emits `{"event": "cache_hit", ...}` SSE immediately with cached `final_response`, `candidates`, `rag_sources`, `query_analysis` — zero LLM API calls.
-- **Cache write**: after each fresh evaluation, `CacheService.set()` is called as a non-blocking `asyncio.create_task`.
-- **API**: `DELETE /api/v1/cache` clears all cached entries; `GET /api/v1/health` reports backend, entry count, and Redis version.
-
-#### 3.2 RAG Knowledge Grounding (`app/services/rag_service.py`)
-- **Vector store**: ChromaDB `PersistentClient` at `./chroma_db`, cosine distance space, collection `knowledge_base`.
-- **Embeddings**: reuses `all-MiniLM-L6-v2` singleton from `query_analyzer._get_model()` — no duplicate model load.
-- **Chunking**: `langchain_text_splitters.RecursiveCharacterTextSplitter` (512 chars, 64 overlap).
-- **Formats**: `.txt`, `.md`, `.pdf` (via `pypdf`), max 10 MB.
-- **Similarity threshold**: `RAG_SIMILARITY_THRESHOLD = 0.35` (cosine similarity from ChromaDB distance).
-- **Augmentation**: `build_augmented_prompt()` prepends retrieved chunks with source labels to the user prompt before sending to LLMs.
-- **SSE event**: `{"event": "rag_retrieved", "sources_count": N, "sources": [{filename, similarity, text_preview, doc_id}, ...]}`.
-- **APIs**: `POST /api/v1/documents` (upload), `GET /api/v1/documents` (list), `DELETE /api/v1/documents/{doc_id}` (delete).
-
-#### 3.3 Updated Routes (`app/api/routes.py`)
-- `POST /api/v1/documents` — UploadFile, validates ext (.txt/.md/.pdf) and size (≤10MB), calls `RAGService.ingest_document`.
-- `GET /api/v1/documents` — returns `DocumentListResponse` with all ingested docs.
-- `DELETE /api/v1/documents/{doc_id}` — removes all chunks for doc_id from ChromaDB.
-- `DELETE /api/v1/cache` — clears Redis or in-memory cache.
-- `GET /api/v1/health` — now includes `cache` and `rag` stats blocks.
-
-#### 3.4 Updated Schemas (`app/schemas/query_schema.py`)
-- `RAGSource` — chunk retrieved from ChromaDB (chunk_id, doc_id, filename, text, similarity, chunk_index).
-- `DocumentUploadResponse` — response from `/documents` POST.
-- `DocumentListResponse` — response from `/documents` GET.
-- `QueryResponse.rag_sources` — `Optional[List[RAGSource]]` added.
-- `QueryResponse.cache_hit` — `bool` flag.
-- `HistoryItem.rag_sources` — `Optional[List[RAGSource]]` added.
-
-#### 3.5 Phase 3 Dashboard UI (`static/index.html`)
-- **Knowledge Base Upload Panel** — drag-and-drop or click-to-upload, shows doc list with chunk counts, delete buttons, Clear Cache button.
-- **Cache Hit Banner** — `⚡ Cache Hit — Instant Response` with provider/model shown; populates winner card and model cards from cache.
-- **RAG Retrieved Banner** — shows each retrieved chunk's filename, similarity %, and text preview.
-- **RAG Augmented Badge** — shown on winner card when response used RAG context.
-- **Model status** shows `[RAG augmented]` label in generating message.
+- **Backend**: FastAPI + Uvicorn + Pydantic v2 + SQLAlchemy Async (`aiosqlite`)
+- **LLM Providers (Zero-Mock, Free Tier)**:
+  - Google Gemini (`google-genai` SDK with fallback chain: `gemini-3.5-flash-lite → gemini-3.8-flash → gemini-3.6-flash`)
+  - Groq (`httpx` native REST client)
+  - OpenRouter (`httpx` native REST client)
+- **NLP & Semantic Evaluation (`sentence-transformers`)**:
+  - Shared `all-MiniLM-L6-v2` singleton for prompt intent/complexity analysis, semantic relevance, and cross-model consensus evaluation.
+- **Scikit-learn Adaptive ML Router (`app/services/ml_router.py`) & Semantic Match (`query_analyzer.py`)**:
+  - `LogisticRegression` (with `StandardScaler`) trained on 384-dim `all-MiniLM-L6-v2` embeddings + 6 prompt length/complexity numeric features.
+  - Trains on historical SQLite `queries` records with sample weights (`2.5x` for `user_rating == 1`, `0.5x` for `user_rating == -1`, `1.0x` unrated); saved to `models/router_model.joblib` (`>= 10` samples required).
+  - **Adaptive Single-Model Routing (`adaptive_single`)**:
+    1. **Historical Semantic Match**: Checks incoming prompt against historical SQLite queries (`cosine_similarity >= 0.88`, excluding disliked `user_rating == -1`). Matches route directly to the historical winner with reason `"Matched prior high-accuracy evaluation (similarity X%) — routed directly to <Model>"`.
+    2. **ML Confidence Threshold**: For `low`/`medium` complexity novel prompts, routes directly to the Scikit-learn predicted provider when prediction confidence `>= 0.65`.
+    3. Otherwise fans out to all 3 providers (`multi_llm_eval`).
+  - UI highlights the selected model (`⚡ Selected Optimal Model`) and explicitly marks skipped columns (`⏭️ Skipped — <Model> selected as more accurate for this query type`).
+- **User Feedback & Live Leaderboard**:
+  - `POST /api/v1/queries/{query_id}/feedback` stores `user_rating` (`1` Helpful / `-1` Not Helpful).
+  - `GET /api/v1/analytics` aggregates per-model wins, win rate %, average evaluation score, average latency (ms), and positive feedback count.
 
 ---
 
-## 3. Database Schema Overview
+## 3. Database Schema (`mvp_data.db`)
 
-### `queries` table
+### `queries`
 | Column | Type | Notes |
 |--------|------|-------|
 | `id` | String(36) PK | UUID |
-| `prompt` | Text | Original user prompt (not augmented) |
+| `prompt` | Text | User prompt |
 | `winning_provider` | String(50) | |
 | `winning_model` | String(50) | |
 | `selection_reason` | Text | |
 | `best_response` | Text | |
 | `created_at` | DateTime | UTC |
-| `query_intent` | String(50) **nullable** | Phase 2 |
-| `query_complexity` | String(20) **nullable** | Phase 2 |
-| `routing_mode` | String(30) **nullable** | Phase 2 |
-| `routing_reason` | Text **nullable** | Phase 2 |
+| `query_intent` | String(20) nullable | `coding \| reasoning \| factual \| general` |
+| `query_complexity` | String(10) nullable | `low \| medium \| high` |
+| `routing_mode` | String(20) nullable | `fast_single \| multi_llm_eval` |
+| `routing_reason` | Text nullable | |
+| `user_rating` | Integer nullable | `1` (Helpful), `-1` (Not Helpful), or `NULL` |
 
-### `model_responses` table
-| Column | Type | Notes |
-|--------|------|-------|
-| `id` | String(36) PK | |
-| `query_id` | FK → queries.id | Indexed |
-| `provider_name` | String(50) | |
-| `model_name` | String(50) | |
-| `response_text` | Text | |
-| `latency_ms` | Float | |
-| `is_winner` | Boolean | |
-| `created_at` | DateTime | UTC |
-
-### `evaluation_scores` table
-| Column | Type | Notes |
-|--------|------|-------|
-| `id` | String(36) PK | |
-| `query_id` | FK → queries.id | Indexed |
-| `provider_name` | String(50) | |
-| `model_name` | String(50) | |
-| `relevance_score` | Float | Phase 2: semantic cosine sim |
-| `accuracy_confidence_score` | Float | |
-| `completeness_score` | Float | |
-| `clarity_score` | Float | |
-| `total_score` | Float | |
-| `score_breakdown` | JSON | Diagnostics & sub-metrics |
-| `created_at` | DateTime | UTC |
-| `consensus_score` | Float **nullable** | Phase 2 |
-| `verification_flag` | String(20) **nullable** | Phase 2: "OUTLIER" |
-
-> [!IMPORTANT]
-> `init_db()` applies idempotent `ALTER TABLE ... ADD COLUMN` for all Phase 2 columns after `create_all`. Existing databases from Phase 1 are automatically migrated on startup — no manual deletion required.
-
-### ChromaDB (Phase 3 — `./chroma_db`)
-Collection `knowledge_base`, cosine distance space.
-Chunk metadata stored per document:
-- `doc_id` (UUID), `filename`, `chunk_index`, `total_chunks`, `mime_type`
+### `model_responses` & `evaluation_scores`
+- `model_responses`: `id`, `query_id` (FK), `provider_name`, `model_name`, `response_text`, `latency_ms`, `is_winner`, `created_at`.
+- `evaluation_scores`: `id`, `query_id` (FK), `provider_name`, `model_name`, `relevance_score`, `accuracy_confidence_score`, `completeness_score`, `clarity_score`, `total_score`, `score_breakdown` (JSON), `consensus_score`, `verification_flag`, `created_at`.
+- `init_db()` runs idempotent `ALTER TABLE` migrations automatically on startup for any missing columns.
 
 ---
 
-## 4. Roadmap
-
-### Phase 1 (MVP 0.1–0.3) ✅ COMPLETE
-- [x] 3 real free LLM providers (Gemini, Groq, OpenRouter)
-- [x] Automatic Gemini 503/429 fallback chain
-- [x] SSE streaming pipeline with asyncio fan-out
-- [x] Live 3-column visual dashboard
-- [x] 4-metric heuristic evaluator
-- [x] SQLite persistence with SQLAlchemy async ORM
-
-### Phase 2 (MVP 0.4.0) ✅ COMPLETE
-- [x] NLP QueryAnalyzer — intent, complexity, routing (MiniLM embeddings)
-- [x] Adaptive routing — `fast_single` vs `multi_llm_eval`
-- [x] Semantic relevance + cross-model consensus scoring
-- [x] OUTLIER flagging (`verification_flag`)
-- [x] SSE `query_analyzed` and `model_skipped` events
-- [x] Phase 2 DB columns + auto-migration in `init_db()`
-- [x] Phase 2 routing banner + consensus badges in UI
-
-### Phase 3 (MVP 0.5.0) ✅ COMPLETE
-- [x] Redis cache with graceful in-memory fallback
-- [x] `cache_hit` SSE event — instant response on cache hit
-- [x] ChromaDB RAG vector store (local persistent)
-- [x] Document ingestion: `.txt`, `.md`, `.pdf` via `POST /api/v1/documents`
-- [x] RAG retrieval + prompt augmentation before LLM calls
-- [x] `rag_retrieved` SSE event with source badges
-- [x] Knowledge Base upload panel in UI (drag-and-drop)
-- [x] Cache Hit banner in UI
-- [x] RAG Augmented badge on winner card
-- [x] `DELETE /api/v1/cache` and `DELETE /api/v1/documents/{doc_id}` endpoints
-- [x] Health endpoint reports cache + RAG stats
-
-### Phase 4: Enterprise Scale (Future)
-- [ ] **Kafka KRaft**: Async LLM dispatch and evaluation pipelines
-- [ ] **PostgreSQL + asyncpg**: Migrate from SQLite
-- [ ] **LLM-as-a-Judge**: Secondary meta-evaluation alongside heuristics
-- [ ] **Scikit-learn Router**: Predictive classifier for pre-execution provider selection
-- [ ] **Dynamic weight tuning**: Adjust metric weights per intent type
-- [ ] **Automated regression benchmarks**: Evaluation against fixed datasets
-
----
-
-## 5. Folder & File Map
+## 4. Folder & File Map
 ```
 llm_adapter/
-├── PROJECT_STATE.md             # Living architecture specification
-├── requirements.txt             # All dependencies incl. Phase 3 (redis, chromadb, langchain-text-splitters, pypdf)
-├── .env.example                 # Environment variable templates
-├── .env                         # Active environment (DO NOT COMMIT, DO NOT MODIFY)
-├── mvp_data.db                  # SQLite auto-generated at startup
-├── chroma_db/                   # ChromaDB persistent vector store (Phase 3, auto-created)
+├── PROJECT_STATE.md             # Living architecture, schema & stack spec
+├── README.md                    # Setup & quick-start guide
+├── HOW_IT_WORKS.md              # Detailed system walkthrough
+├── requirements.txt             # Lightweight deps (FastAPI, SQLAlchemy, sentence-transformers, scikit-learn, joblib)
+├── .env.example                 # API key template
+├── .env                         # Active environment keys (DO NOT COMMIT)
+├── .gitignore                   # Git exclusions
+├── mvp_data.db                  # SQLite database (auto-generated at runtime)
+├── models/
+│   └── router_model.joblib      # Saved Scikit-learn router (created on /router/train)
 ├── static/
-│   └── index.html               # Phase 3 UI: KB upload panel, cache hit/RAG banners, 3-column grid
+│   └── index.html               # Single-page light Tailwind SSE dashboard, sample prompts, leaderboard & feedback UI
 ├── tests/
-│   └── test_pipeline.py         # Phase 2 integration tests (Phase 3 tests to be added)
+│   ├── test_core.py             # Lightweight pytest suite (QueryAnalyzer, EvaluatorService, /analytics)
+│   └── test_pipeline.py         # Full live API integration tests
 └── app/
     ├── __init__.py
-    ├── main.py                  # FastAPI init, lifespan, static mount, router
+    ├── main.py                  # FastAPI initialization, lifespan/DB init, router registration
     ├── core/
     │   ├── __init__.py
-    │   └── config.py            # Settings: REDIS_URL, REDIS_CACHE_TTL_SECONDS, CHROMA_DB_PATH,
-    │                            #           RAG_TOP_K, RAG_SIMILARITY_THRESHOLD, all API keys
+    │   └── config.py            # Pydantic BaseSettings
     ├── api/
     │   ├── __init__.py
-    │   └── routes.py            # Routes: /query, /query/stream, /history, /health,
-    │                            #         /documents (POST/GET/DELETE), /cache (DELETE)
+    │   └── routes.py            # /query, /query/stream, /queries/{id}/feedback, /analytics, /router/train, /history, /health
     ├── controllers/
     │   ├── __init__.py
-    │   └── query_controller.py  # Phase 3: Cache → RAG → Analyzer → LLM fan-out → Eval → DB → Cache write
+    │   └── query_controller.py  # Pipeline orchestrator, feedback, analytics, training
     ├── services/
     │   ├── __init__.py
-    │   ├── llm_service.py       # Gemini (fallback chain), Groq, OpenRouter (httpx native)
-    │   ├── query_analyzer.py    # Phase 2: MiniLM intent/complexity/routing
-    │   ├── evaluator_service.py # Phase 2: semantic + consensus + legacy heuristic
-    │   ├── cache_service.py     # Phase 3: Redis asyncio + in-memory LRU fallback
-    │   └── rag_service.py       # Phase 3: ChromaDB + MiniLM + RecursiveTextSplitter + pypdf
+    │   ├── llm_service.py       # Gemini (fallback chain), Groq, OpenRouter (httpx)
+    │   ├── query_analyzer.py    # NLP intent/complexity & adaptive routing integration
+    │   ├── ml_router.py         # Scikit-learn LogisticRegression router (train + predict)
+    │   └── evaluator_service.py # Semantic relevance + cross-model consensus + heuristics
     ├── models/
     │   ├── __init__.py
-    │   └── database.py          # SQLAlchemy async ORM + idempotent Phase 2 ALTER TABLE migration
+    │   └── database.py          # Async SQLAlchemy ORM + auto-migration
     └── schemas/
         ├── __init__.py
-        └── query_schema.py      # Pydantic schemas incl. RAGSource, DocumentUploadResponse (Phase 3)
+        └── query_schema.py      # Pydantic schemas incl. Feedback, Analytics, RouterTrain
 ```
 
 ---
 
-## 6. How to Run & Verify
-
-### Environment Variables (`.env`)
-```
-GEMINI_API_KEY=your_gemini_key
-GROQ_API_KEY=your_groq_key
-OPENROUTER_API_KEY=your_openrouter_key
-DATABASE_URL=sqlite+aiosqlite:///./mvp_data.db
-# Phase 3 (optional — defaults shown)
-REDIS_URL=redis://localhost:6379/0
-REDIS_CACHE_TTL_SECONDS=3600
-RAG_TOP_K=3
-RAG_SIMILARITY_THRESHOLD=0.35
-```
-
-> [!NOTE]
-> Redis is **optional**. If not running, the app automatically falls back to an in-process LRU cache (256 entries). Start Redis with `docker run -d -p 6379:6379 redis:7-alpine` or `redis-server` if installed.
-
-### Starting the Server
+## 5. How to Run (Demo-Ready)
 ```bash
 uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 ```
-
-### Using the Knowledge Base
-1. Open `http://localhost:8000/`
-2. Expand the **📚 Knowledge Base** panel
-3. Drag-and-drop or click to upload `.txt`, `.md`, or `.pdf` files
-4. Submit a query — RAG context will appear in the **RAG Retrieved** banner
-
-### Testing Cache
-1. Submit any query and wait for `evaluation_done`
-2. Submit the **exact same prompt** again → instant `⚡ Cache Hit` response
-
-### Running the Test Suite
-```bash
-python tests/test_pipeline.py
-```
+- Visual Dashboard: `http://localhost:8000/`
+- Swagger Docs: `http://localhost:8000/docs`
+- Core Pytest Suite: `pytest tests/test_core.py -v`
+- Full Live Integration Tests: `python te
+sts/test_pipeline.py`
 
 ---
 
-## 7. SSE Event Reference (Phase 3)
-
-| Event | Trigger | Key Fields |
-|-------|---------|-----------|
-| `cache_hit` | Cache hit on prompt | `final_response`, `winning_provider`, `rag_sources`, `candidates` |
-| `query_analyzed` | After NLP analysis | `intent`, `complexity`, `routing_mode`, `recommended_models` |
-| `rag_retrieved` | RAG chunks found | `sources_count`, `sources[].filename`, `sources[].similarity`, `sources[].text_preview` |
-| `model_status` | Provider starts/retries | `provider`, `status` (generating/retrying), `message` |
-| `model_skipped` | fast_single bypass | `provider`, `model`, `message` |
-| `model_done` | Provider completes | `provider`, `model`, `response`, `latency_ms`, `success`, `error` |
-| `evaluation_done` | All done | `winner`, `final_response`, `evaluations`, `query_analysis`, `rag_sources`, `rag_augmented` |
-
----
-
-## 8. Strict Governance Rule
-> **Rule**: Any modification to directory structures, database schemas, API contracts, provider interfaces, or roadmap phases must be immediately updated in this `PROJECT_STATE.md` file so subsequent agent sessions or engineers have complete, accurate context without needing to rescan the repository.
+## 6. Strict Governance Rule
+> **Rule**: Any modification to directory structures, database schemas, API contracts, provider interfaces, or roadmap phases must be immediately updated in this `PROJECT_STATE.md` file so subsequent sessions have accurate context without scanning the whole repo.

@@ -10,7 +10,7 @@ class Settings(BaseSettings):
 
     # Project metadata
     PROJECT_NAME: str = "Adaptive Multi-LLM Evaluation System"
-    VERSION: str = "0.5.0"
+    VERSION: str = "1.0.0"
     API_V1_PREFIX: str = "/api/v1"
 
     # Provider 1: Google Gemini (Free Tier)
@@ -27,17 +27,12 @@ class Settings(BaseSettings):
     OPENROUTER_MODEL_NAME: str = "openrouter/free"
     OPENROUTER_BASE_URL: str = "https://openrouter.ai/api/v1"
 
-    # Storage Settings
+    # Storage Settings (single self-contained SQLite database)
     DATABASE_URL: str = "sqlite+aiosqlite:///./mvp_data.db"
 
-    # Phase 3: Redis Cache
-    REDIS_URL: str = "redis://localhost:6379/0"
-    REDIS_CACHE_TTL_SECONDS: int = 3600  # 1 hour
-
-    # Phase 3: RAG / ChromaDB
-    CHROMA_DB_PATH: str = "./chroma_db"
-    RAG_TOP_K: int = 3
-    RAG_SIMILARITY_THRESHOLD: float = 0.35
+    # Adaptive ML Router Settings
+    ML_ROUTER_MODEL_PATH: str = "models/router_model.joblib"
+    ML_ROUTER_MIN_SAMPLES: int = 10
 
     # Server Settings
     HOST: str = "0.0.0.0"
